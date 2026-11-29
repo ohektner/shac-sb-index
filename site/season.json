@@ -2,7 +2,7 @@
   "name": "Shac SB Index",
   "subtitle": "a college basketball forecasting model",
   "season": "2026-27",
-  "generated_at": "2026-11-28T03:30:28Z",
+  "generated_at": "2026-11-29T02:35:50Z",
   "break_even_win_pct": 0.524,
   "model": {
     "name": "v1 (champion)",
@@ -13,37 +13,37 @@
   },
   "scopes": {
     "live": {
-      "games": 172,
+      "games": 216,
       "updated_through": "2026-11-27",
-      "mean_abs_distance_to_close": 2.1976,
-      "wins": 88,
-      "losses": 84,
+      "mean_abs_distance_to_close": 2.1573,
+      "wins": 112,
+      "losses": 104,
       "pushes": 0,
-      "win_pct": 0.5116,
-      "mae_model": 9.6883,
-      "mae_close": 9.3779
+      "win_pct": 0.5185,
+      "mae_model": 10.1297,
+      "mae_close": 9.838
     },
     "season": {
-      "games": 1130,
+      "games": 1175,
       "updated_through": "2026-11-27",
-      "mean_abs_distance_to_close": 2.8272,
-      "wins": 571,
-      "losses": 559,
+      "mean_abs_distance_to_close": 2.7946,
+      "wins": 596,
+      "losses": 579,
       "pushes": 0,
-      "win_pct": 0.5053,
-      "mae_model": 9.9177,
-      "mae_close": 9.4699
+      "win_pct": 0.5072,
+      "mae_model": 9.984,
+      "mae_close": 9.546
     }
   },
   "weekly": {
     "live": [
       {
         "week_start": "2026-11-23",
-        "games": 172,
-        "wins": 88,
-        "losses": 84,
-        "win_pct": 0.5116,
-        "mean_abs_distance_to_close": 2.1976
+        "games": 216,
+        "wins": 112,
+        "losses": 104,
+        "win_pct": 0.5185,
+        "mean_abs_distance_to_close": 2.1573
       }
     ],
     "season": [
@@ -81,11 +81,11 @@
       },
       {
         "week_start": "2026-11-23",
-        "games": 1130,
-        "wins": 571,
-        "losses": 559,
-        "win_pct": 0.5053,
-        "mean_abs_distance_to_close": 2.8272
+        "games": 1175,
+        "wins": 596,
+        "losses": 579,
+        "win_pct": 0.5072,
+        "mean_abs_distance_to_close": 2.7946
       }
     ]
   },
