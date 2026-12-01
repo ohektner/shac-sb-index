@@ -1,0 +1,1063 @@
+{
+  "datasets": [
+    {
+      "name": "ds_score",
+      "displayName": "Season scorecard",
+      "queryLines": [
+        "SELECT scope, n_games, updated_through, mean_abs_distance_to_close, wins, losses, pushes,\n",
+        "       win_pct, concat(wins, '-', losses) AS record, mae_model, mae_close, n_left_out_no_close\n",
+        "FROM workspace.shac.gold_season_scorecard\n"
+      ]
+    },
+    {
+      "name": "ds_weekly",
+      "displayName": "Season by week",
+      "queryLines": [
+        "SELECT week_start, scope, cum_games, cum_mean_abs_distance, cum_win_pct\n",
+        "FROM workspace.shac.gold_season_weekly\n",
+        "WHERE cum_games >= 50\n",
+        "UNION ALL\n",
+        "SELECT DISTINCT week_start, 'break-even (52.4%)', NULL, NULL, 0.524\n",
+        "FROM workspace.shac.gold_season_weekly\n",
+        "WHERE cum_games >= 50\n"
+      ]
+    },
+    {
+      "name": "ds_mae",
+      "displayName": "Model vs closing line error",
+      "queryLines": [
+        "SELECT scope, 'v1 model' AS predictor, mae_model AS mae FROM workspace.shac.gold_season_scorecard\n",
+        "UNION ALL\n",
+        "SELECT scope, 'closing line', mae_close FROM workspace.shac.gold_season_scorecard\n"
+      ]
+    },
+    {
+      "name": "ds_history",
+      "displayName": "History: distance to close by season",
+      "queryLines": [
+        "SELECT CAST(scope AS STRING) AS season,\n",
+        "       CASE predictor WHEN 'margin_model' THEN 'v1 model' ELSE 'Torvik baseline' END AS predictor,\n",
+        "       n_games, mean_abs_distance_to_close\n",
+        "FROM workspace.shac.gold_scorecard_metric_2_distance_to_close\n",
+        "WHERE close_source = 'cbbd'\n"
+      ]
+    },
+    {
+      "name": "ds_inputs",
+      "displayName": "Inputs tried",
+      "queryLines": [
+        "SELECT CASE feature_set\n",
+        "         WHEN 'core' THEN 'v1 (rating margin + home)'\n",
+        "         WHEN 'early' THEN '+ early-season form'\n",
+        "         WHEN 'rest' THEN '+ rest days'\n",
+        "         WHEN 'split' THEN '+ offense vs. defense'\n",
+        "         WHEN 'conf' THEN '+ conference home court'\n",
+        "       END AS input, n_games, mae, gain_vs_core, gain_se, seasons_better\n",
+        "FROM workspace.shac.gold_feature_comparison\n"
+      ]
+    },
+    {
+      "name": "ds_fresh",
+      "displayName": "Freshness",
+      "queryLines": [
+        "SELECT\n",
+        "  (SELECT round((unix_timestamp(current_timestamp()) - unix_timestamp(max(fetched_at))) / 3600, 1)\n",
+        "     FROM workspace.shac.silver_ratings_daily WHERE season = 2027) AS torvik_hours_old,\n",
+        "  (SELECT round((unix_timestamp(current_timestamp()) - unix_timestamp(max(fetched_at))) / 3600, 1)\n",
+        "     FROM workspace.shac.silver_games WHERE season = 2027) AS games_hours_old,\n",
+        "  (SELECT count(*) FROM workspace.shac.gold_live_predictions) AS games_priced,\n",
+        "  (SELECT n_left_out_no_close FROM workspace.shac.gold_season_scorecard WHERE scope = 'season') AS games_without_close\n"
+      ]
+    },
+    {
+      "name": "ds_log",
+      "displayName": "Predictions logged per day",
+      "queryLines": [
+        "SELECT date(scored_at) AS day, count(*) AS predictions\n",
+        "FROM workspace.shac.gold_prediction_log\n",
+        "GROUP BY 1\n"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "season",
+      "displayName": "Season so far",
+      "layout": [
+        {
+          "widget": {
+            "name": "t_season",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## 2026-27 season, live\n",
+                "The frozen v1 model prices every game before tip. **Distance to close** is how far its spread was from the closing line, in points (lower is better). The record is against that line; 52.4% is break-even. Research, not betting advice.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "c_dist",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_score",
+                  "fields": [
+                    {
+                      "name": "mean_abs_distance_to_close",
+                      "expression": "`mean_abs_distance_to_close`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "filters": [
+                    {
+                      "name": "f",
+                      "expression": "`scope` = 'live'"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "mean_abs_distance_to_close",
+                  "displayName": "Distance to close (live, pts)",
+                  "format": {
+                    "type": "number-plain",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Distance to close (live, pts)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "c_rec",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_score",
+                  "fields": [
+                    {
+                      "name": "record",
+                      "expression": "`record`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "filters": [
+                    {
+                      "name": "f",
+                      "expression": "`scope` = 'live'"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "record",
+                  "displayName": "Record vs. close (live)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Record vs. close (live)"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "c_pct",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_score",
+                  "fields": [
+                    {
+                      "name": "win_pct",
+                      "expression": "`win_pct`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "filters": [
+                    {
+                      "name": "f",
+                      "expression": "`scope` = 'live'"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "win_pct",
+                  "displayName": "Win % (live; break-even 52.4%)",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Win % (live; break-even 52.4%)"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "l_dist",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_weekly",
+                  "fields": [
+                    {
+                      "name": "week_start",
+                      "expression": "`week_start`"
+                    },
+                    {
+                      "name": "cum_mean_abs_distance",
+                      "expression": "`cum_mean_abs_distance`"
+                    },
+                    {
+                      "name": "scope",
+                      "expression": "`scope`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "week_start",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "week start"
+                },
+                "y": {
+                  "fieldName": "cum_mean_abs_distance",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "cum mean abs distance",
+                  "format": {
+                    "type": "number-plain",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 2
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "scope",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "scope"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Distance to close, season to date",
+                "showDescription": true,
+                "description": "live = games the nightly job priced before tip; season = every game, rebuilt with ratings published before tip."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "l_pct",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_weekly",
+                  "fields": [
+                    {
+                      "name": "week_start",
+                      "expression": "`week_start`"
+                    },
+                    {
+                      "name": "cum_win_pct",
+                      "expression": "`cum_win_pct`"
+                    },
+                    {
+                      "name": "scope",
+                      "expression": "`scope`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "week_start",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "week start"
+                },
+                "y": {
+                  "fieldName": "cum_win_pct",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "cum win pct",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 1
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "scope",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "scope"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Win % vs. the close, season to date"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 5,
+            "width": 3,
+            "height": 6
+          }
+        }
+      ]
+    },
+    {
+      "name": "scopes",
+      "displayName": "Live vs. full season",
+      "layout": [
+        {
+          "widget": {
+            "name": "t_scopes",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Live vs. full season\n",
+                "**live**: games the nightly job priced before tip (its last pre-tip number). **season**: every 2026-27 game, rebuilt nightly.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "b_dist",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_score",
+                  "fields": [
+                    {
+                      "name": "scope",
+                      "expression": "`scope`"
+                    },
+                    {
+                      "name": "mean_abs_distance_to_close",
+                      "expression": "`mean_abs_distance_to_close`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "scope",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "scope"
+                },
+                "y": {
+                  "fieldName": "mean_abs_distance_to_close",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "mean abs distance to close",
+                  "format": {
+                    "type": "number-plain",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Distance to close (pts)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "b_mae",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_mae",
+                  "fields": [
+                    {
+                      "name": "scope",
+                      "expression": "`scope`"
+                    },
+                    {
+                      "name": "mae",
+                      "expression": "`mae`"
+                    },
+                    {
+                      "name": "predictor",
+                      "expression": "`predictor`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "scope",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "scope"
+                },
+                "y": {
+                  "fieldName": "mae",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "mae",
+                  "format": {
+                    "type": "number-plain",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 2
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "predictor",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "predictor"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Error vs. final margin: model vs. closing line (pts)",
+                "showDescription": true,
+                "description": "Lower is better. The closing line is the market's last number."
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "b_pct",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_score",
+                  "fields": [
+                    {
+                      "name": "scope",
+                      "expression": "`scope`"
+                    },
+                    {
+                      "name": "win_pct",
+                      "expression": "`win_pct`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "scope",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "scope"
+                },
+                "y": {
+                  "fieldName": "win_pct",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "win pct",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Win % vs. the close"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "c_games",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_score",
+                  "fields": [
+                    {
+                      "name": "n_games",
+                      "expression": "`n_games`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "filters": [
+                    {
+                      "name": "f",
+                      "expression": "`scope` = 'season'"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "n_games",
+                  "displayName": "Games graded (season)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Games graded (season)"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 8,
+            "width": 3,
+            "height": 3
+          }
+        }
+      ]
+    },
+    {
+      "name": "models",
+      "displayName": "Model comparison",
+      "layout": [
+        {
+          "widget": {
+            "name": "t_models",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Why v1 is the model\n",
+                "Left: v1 against the Torvik baseline on held-out seasons (distance to the closing line, lower is better). Right: the four inputs tried on top of v1. **Gain** is the drop in error vs. v1, in points; none was large or steady enough across seasons to keep.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "b_hist",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_history",
+                  "fields": [
+                    {
+                      "name": "season",
+                      "expression": "`season`"
+                    },
+                    {
+                      "name": "mean_abs_distance_to_close",
+                      "expression": "`mean_abs_distance_to_close`"
+                    },
+                    {
+                      "name": "predictor",
+                      "expression": "`predictor`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "season",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "season"
+                },
+                "y": {
+                  "fieldName": "mean_abs_distance_to_close",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "mean abs distance to close",
+                  "format": {
+                    "type": "number-plain",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 2
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "predictor",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "predictor"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Distance to close by held-out season"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "b_inputs",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_inputs",
+                  "fields": [
+                    {
+                      "name": "input",
+                      "expression": "`input`"
+                    },
+                    {
+                      "name": "gain_vs_core",
+                      "expression": "`gain_vs_core`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "input",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "input"
+                },
+                "y": {
+                  "fieldName": "gain_vs_core",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "gain vs core",
+                  "format": {
+                    "type": "number-plain",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 4
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Gain vs. v1 (points of error)"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 6
+          }
+        }
+      ]
+    },
+    {
+      "name": "health",
+      "displayName": "Data health",
+      "layout": [
+        {
+          "widget": {
+            "name": "t_health",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Data health\n",
+                "The nightly job fails, and emails, if Torvik ratings or games go 48 hours without new data.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "c_torvik",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_fresh",
+                  "fields": [
+                    {
+                      "name": "torvik_hours_old",
+                      "expression": "`torvik_hours_old`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "torvik_hours_old",
+                  "displayName": "Torvik ratings: hours since last file"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Torvik ratings: hours since last file"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "c_gamesh",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_fresh",
+                  "fields": [
+                    {
+                      "name": "games_hours_old",
+                      "expression": "`games_hours_old`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "games_hours_old",
+                  "displayName": "Games: hours since last file"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Games: hours since last file"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "c_priced",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_fresh",
+                  "fields": [
+                    {
+                      "name": "games_priced",
+                      "expression": "`games_priced`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "games_priced",
+                  "displayName": "Games priced this season"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Games priced this season"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "c_noclose",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_fresh",
+                  "fields": [
+                    {
+                      "name": "games_without_close",
+                      "expression": "`games_without_close`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "games_without_close",
+                  "displayName": "Games left out (no closing line)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Games left out (no closing line)"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 5,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "b_log",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_log",
+                  "fields": [
+                    {
+                      "name": "day",
+                      "expression": "`day`"
+                    },
+                    {
+                      "name": "predictions",
+                      "expression": "`predictions`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "day",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "day"
+                },
+                "y": {
+                  "fieldName": "predictions",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "predictions"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Predictions logged per day"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 6,
+            "height": 6
+          }
+        }
+      ]
+    }
+  ]
+}
