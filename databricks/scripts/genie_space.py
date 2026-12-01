@@ -42,16 +42,19 @@ def by_id(items):
 
 
 def serialized(cfg):
+    samples = by_id([{"id": new_id(), "question": [q]} for q in cfg["sample_questions"]])
     return {
         "version": 2,
-        "config": {"sample_questions": by_id([{"id": new_id(), "question": [q]} for q in cfg["sample_questions"]])},
+        "config": {"sample_questions": samples},
         "data_sources": {"tables": [{"identifier": t} for t in sorted(cfg["tables"])]},
         "instructions": {
             "text_instructions": [{"id": new_id(), "content": cfg["instructions"]}],
-            "example_question_sqls": by_id([
-                {"id": new_id(), "question": [e["question"]], "sql": lines(e["sql"])}
-                for e in cfg["example_sqls"]
-            ]),
+            "example_question_sqls": by_id(
+                [
+                    {"id": new_id(), "question": [e["question"]], "sql": lines(e["sql"])}
+                    for e in cfg["example_sqls"]
+                ]
+            ),
         },
     }
 
