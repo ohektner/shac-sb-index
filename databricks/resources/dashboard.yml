@@ -1,0 +1,15 @@
+# D4: the Shac dashboard. Drafted in code, then reworked by Owen in the UI.
+# A deploy overwrites changes made only in the UI, so pull UI edits back first (from databricks/):
+#   databricks bundle generate dashboard --resource shac_dashboard --force
+variables:
+  warehouse_id:
+    description: The SQL warehouse the dashboard runs on (Free Edition's starter warehouse).
+    lookup:
+      warehouse: Serverless Starter Warehouse
+
+resources:
+  dashboards:
+    shac_dashboard:
+      display_name: Shac SB Index
+      file_path: ../dashboards/shac.lvdash.json
+      warehouse_id: ${var.warehouse_id}
