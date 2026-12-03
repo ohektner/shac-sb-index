@@ -275,7 +275,7 @@
         "       CASE WHEN abs(close_home_spread) <= 3 THEN '0-3 pts'\n",
         "            WHEN abs(close_home_spread) <= 7 THEN '3.5-7 pts'\n",
         "            WHEN abs(close_home_spread) <= 12 THEN '7.5-12 pts'\n",
-        "            ELSE '12.5+ pts' END AS spread_size,\n",
+        "            ELSE 'Over 12 pts' END AS spread_size,\n",
         "       min(CASE WHEN abs(close_home_spread) <= 3 THEN 1\n",
         "            WHEN abs(close_home_spread) <= 7 THEN 2\n",
         "            WHEN abs(close_home_spread) <= 12 THEN 3\n",
@@ -339,7 +339,7 @@
         "season_games AS (SELECT *, CASE WHEN abs(close_home_spread) <= 3 THEN '0-3 pts'\n",
         "            WHEN abs(close_home_spread) <= 7 THEN '3.5-7 pts'\n",
         "            WHEN abs(close_home_spread) <= 12 THEN '7.5-12 pts'\n",
-        "            ELSE '12.5+ pts' END AS spread_size FROM per_game WHERE scope = 'Full season'),\n",
+        "            ELSE 'Over 12 pts' END AS spread_size FROM per_game WHERE scope = 'Full season'),\n",
         "bucket_avg AS (SELECT spread_size, avg(distance) AS typical FROM season_games GROUP BY 1),\n",
         "team_games AS (\n",
         "  SELECT home_team_id AS team_id, distance, spread_size FROM season_games\n",
@@ -447,7 +447,7 @@
         "       CASE WHEN abs(sg.close_home_spread) <= 3 THEN '0-3 pts'\n",
         "            WHEN abs(sg.close_home_spread) <= 7 THEN '3.5-7 pts'\n",
         "            WHEN abs(sg.close_home_spread) <= 12 THEN '7.5-12 pts'\n",
-        "            ELSE '12.5+ pts' END AS spread_size,\n",
+        "            ELSE 'Over 12 pts' END AS spread_size,\n",
         "       concat(h.name, ' ', CASE WHEN -p.pred_margin > 0 THEN '+' ELSE '' END, format_number(-p.pred_margin, 1)) AS model_line,\n",
         "       concat(h.name, ' ', CASE WHEN sg.close_home_spread > 0 THEN '+' ELSE '' END, format_number(sg.close_home_spread, 1)) AS closing_line,\n",
         "       round(sg.distance, 1) AS disagreement,\n",
@@ -758,17 +758,18 @@
                     "linkTitleTemplate": "{{ @ }}",
                     "linkOpenInNewTab": true,
                     "type": "integer",
-                    "displayAs": "integer",
+                    "displayAs": "number",
                     "visible": true,
                     "order": 100001,
                     "title": "Count",
                     "allowSearch": false,
-                    "alignContent": "right",
+                    "alignContent": "left",
                     "allowHTML": false,
                     "highlightLinks": false,
                     "useMonospaceFont": false,
                     "preserveWhitespace": false,
-                    "displayName": "Count"
+                    "displayName": "Count",
+                    "numberFormat": "0,0"
                   },
                   {
                     "fieldName": "distance",
@@ -790,7 +791,7 @@
                     "order": 100002,
                     "title": "Distance to close",
                     "allowSearch": false,
-                    "alignContent": "right",
+                    "alignContent": "left",
                     "allowHTML": false,
                     "highlightLinks": false,
                     "useMonospaceFont": false,
@@ -817,7 +818,7 @@
                     "order": 100003,
                     "title": "Past seasons, same weeks",
                     "allowSearch": false,
-                    "alignContent": "right",
+                    "alignContent": "left",
                     "allowHTML": false,
                     "highlightLinks": false,
                     "useMonospaceFont": false,
@@ -871,7 +872,7 @@
                     "order": 100005,
                     "title": "Win %",
                     "allowSearch": false,
-                    "alignContent": "right",
+                    "alignContent": "left",
                     "allowHTML": false,
                     "highlightLinks": false,
                     "useMonospaceFont": false,
@@ -898,7 +899,7 @@
                     "order": 100006,
                     "title": "Plausible range",
                     "allowSearch": false,
-                    "alignContent": "right",
+                    "alignContent": "left",
                     "allowHTML": false,
                     "highlightLinks": false,
                     "useMonospaceFont": false,
@@ -925,7 +926,7 @@
                     "order": 100007,
                     "title": "Market closer by (pts)",
                     "allowSearch": false,
-                    "alignContent": "right",
+                    "alignContent": "left",
                     "allowHTML": false,
                     "highlightLinks": false,
                     "useMonospaceFont": false,
@@ -952,7 +953,7 @@
             "x": 0,
             "y": 5,
             "width": 6,
-            "height": 4
+            "height": 3
           }
         },
         {
@@ -1008,7 +1009,7 @@
                 },
                 "color": {
                   "fieldName": "series",
-                  "displayName": "series",
+                  "displayName": "",
                   "scale": {
                     "type": "categorical",
                     "mappings": [
@@ -1062,7 +1063,7 @@
           },
           "position": {
             "x": 0,
-            "y": 9,
+            "y": 8,
             "width": 3,
             "height": 8
           }
@@ -1107,7 +1108,11 @@
                 "y": {
                   "fieldName": "win_pct",
                   "scale": {
-                    "type": "quantitative"
+                    "type": "quantitative",
+                    "domain": {
+                      "min": 0.45,
+                      "max": 0.6
+                    }
                   },
                   "displayName": "win %",
                   "format": {
@@ -1120,7 +1125,7 @@
                 },
                 "color": {
                   "fieldName": "series",
-                  "displayName": "series",
+                  "displayName": "",
                   "scale": {
                     "type": "categorical",
                     "mappings": [
@@ -1174,7 +1179,7 @@
           },
           "position": {
             "x": 3,
-            "y": 9,
+            "y": 8,
             "width": 3,
             "height": 8
           }
@@ -1190,7 +1195,7 @@
           },
           "position": {
             "x": 0,
-            "y": 17,
+            "y": 16,
             "width": 6,
             "height": 2
           }
@@ -1511,7 +1516,7 @@
                     "linkTitleTemplate": "{{ @ }}",
                     "linkOpenInNewTab": true,
                     "type": "date",
-                    "displayAs": "date",
+                    "displayAs": "datetime",
                     "visible": true,
                     "order": 100000,
                     "title": "Date",
@@ -1521,7 +1526,8 @@
                     "highlightLinks": false,
                     "useMonospaceFont": false,
                     "preserveWhitespace": false,
-                    "displayName": "Date"
+                    "displayName": "Date",
+                    "dateTimeFormat": "MMM D"
                   },
                   {
                     "fieldName": "matchup",
@@ -1673,17 +1679,18 @@
                     "linkTitleTemplate": "{{ @ }}",
                     "linkOpenInNewTab": true,
                     "type": "float",
-                    "displayAs": "float",
+                    "displayAs": "number",
                     "visible": true,
                     "order": 100006,
                     "title": "Disagreement (pts)",
                     "allowSearch": false,
-                    "alignContent": "right",
+                    "alignContent": "left",
                     "allowHTML": false,
                     "highlightLinks": false,
                     "useMonospaceFont": false,
                     "preserveWhitespace": false,
-                    "displayName": "Disagreement (pts)"
+                    "displayName": "Disagreement (pts)",
+                    "numberFormat": "0.0"
                   },
                   {
                     "fieldName": "model_side",
@@ -1784,14 +1791,14 @@
                     "displayAs": "string",
                     "visible": true,
                     "order": 100010,
-                    "title": "Priced before tip?",
+                    "title": "Live?",
                     "allowSearch": false,
                     "alignContent": "left",
                     "allowHTML": false,
                     "highlightLinks": false,
                     "useMonospaceFont": false,
                     "preserveWhitespace": false,
-                    "displayName": "Priced before tip?"
+                    "displayName": "Live?"
                   }
                 ]
               },
@@ -1826,7 +1833,7 @@
             "multilineTextboxSpec": {
               "lines": [
                 "## Where it misses\n",
-                "Against past seasons over the same weeks, close and mid-size games look normal. The gap is in lopsided games (12.5+ point spreads), the early-season mismatches where ratings are least settled.\n"
+                "Against past seasons over the same weeks, close and mid-size games look normal. The gap is in lopsided games (spreads over 12 points), the early-season mismatches where ratings are least settled.\n"
               ]
             }
           },
@@ -1893,7 +1900,7 @@
                 },
                 "color": {
                   "fieldName": "series",
-                  "displayName": "series",
+                  "displayName": "",
                   "scale": {
                     "type": "categorical",
                     "mappings": [
@@ -1968,7 +1975,7 @@
             "x": 0,
             "y": 10,
             "width": 3,
-            "height": 4
+            "height": 3
           }
         },
         {
@@ -2162,7 +2169,7 @@
             "x": 0,
             "y": 5,
             "width": 3,
-            "height": 4
+            "height": 3
           }
         },
         {
@@ -2246,17 +2253,18 @@
                     "linkTitleTemplate": "{{ @ }}",
                     "linkOpenInNewTab": true,
                     "type": "float",
-                    "displayAs": "float",
+                    "displayAs": "number",
                     "visible": true,
                     "order": 100001,
                     "title": "Error drop (pts)",
                     "allowSearch": false,
-                    "alignContent": "right",
+                    "alignContent": "left",
                     "allowHTML": false,
                     "highlightLinks": false,
                     "useMonospaceFont": false,
                     "preserveWhitespace": false,
-                    "displayName": "Error drop (pts)"
+                    "displayName": "Error drop (pts)",
+                    "numberFormat": "0.0000"
                   },
                   {
                     "fieldName": "uncertainty",
@@ -2611,7 +2619,7 @@
                     "linkTitleTemplate": "{{ @ }}",
                     "linkOpenInNewTab": true,
                     "type": "date",
-                    "displayAs": "date",
+                    "displayAs": "datetime",
                     "visible": true,
                     "order": 100000,
                     "title": "Date",
@@ -2621,7 +2629,8 @@
                     "highlightLinks": false,
                     "useMonospaceFont": false,
                     "preserveWhitespace": false,
-                    "displayName": "Date"
+                    "displayName": "Date",
+                    "dateTimeFormat": "MMM D"
                   },
                   {
                     "fieldName": "matchup",
@@ -2808,17 +2817,18 @@
                     "linkTitleTemplate": "{{ @ }}",
                     "linkOpenInNewTab": true,
                     "type": "integer",
-                    "displayAs": "integer",
+                    "displayAs": "number",
                     "visible": true,
                     "order": 100002,
                     "title": "Rows passed",
                     "allowSearch": false,
-                    "alignContent": "right",
+                    "alignContent": "left",
                     "allowHTML": false,
                     "highlightLinks": false,
                     "useMonospaceFont": false,
                     "preserveWhitespace": false,
-                    "displayName": "Rows passed"
+                    "displayName": "Rows passed",
+                    "numberFormat": "0,0"
                   },
                   {
                     "fieldName": "rows_dropped",
@@ -2835,17 +2845,18 @@
                     "linkTitleTemplate": "{{ @ }}",
                     "linkOpenInNewTab": true,
                     "type": "integer",
-                    "displayAs": "integer",
+                    "displayAs": "number",
                     "visible": true,
                     "order": 100003,
                     "title": "Rows dropped",
                     "allowSearch": false,
-                    "alignContent": "right",
+                    "alignContent": "left",
                     "allowHTML": false,
                     "highlightLinks": false,
                     "useMonospaceFont": false,
                     "preserveWhitespace": false,
-                    "displayName": "Rows dropped"
+                    "displayName": "Rows dropped",
+                    "numberFormat": "0,0"
                   },
                   {
                     "fieldName": "last_run",
@@ -2862,7 +2873,7 @@
                     "linkTitleTemplate": "{{ @ }}",
                     "linkOpenInNewTab": true,
                     "type": "date",
-                    "displayAs": "date",
+                    "displayAs": "datetime",
                     "visible": true,
                     "order": 100004,
                     "title": "Last run",
@@ -2872,7 +2883,8 @@
                     "highlightLinks": false,
                     "useMonospaceFont": false,
                     "preserveWhitespace": false,
-                    "displayName": "Last run"
+                    "displayName": "Last run",
+                    "dateTimeFormat": "MMM D"
                   }
                 ]
               },
