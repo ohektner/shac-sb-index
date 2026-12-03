@@ -54,13 +54,20 @@
         "sc AS (\n",
         "  SELECT CASE scope WHEN 'live' THEN 'Live' ELSE 'Full season' END AS scope,\n",
         "         n_games, updated_through, wins, losses, win_pct, mean_abs_distance_to_close AS distance,\n",
-        "         mae_model, mae_close\n",
+        "         mae_model, mae_close,\n",
+        "         1.96 * sqrt(win_pct * (1 - win_pct) / (wins + losses)) AS moe\n",
         "  FROM workspace.shac.gold_season_scorecard\n",
         ")\n",
         "SELECT sc.scope, sc.n_games, sc.updated_through,\n",
+        "       CASE sc.scope WHEN 'Live' THEN 1 ELSE 2 END AS scope_order,\n",
+        "       format_number(sc.distance, 2) AS distance,\n",
+        "       format_number(comp.past_distance, 2) AS past_distance,\n",
+        "       concat(format_number(sc.distance, 2), ' pts') AS distance_hero,\n",
+        "       format_number(sc.win_pct * 100, 1) || '%' AS win_pct_text,\n",
+        "       concat(format_number((sc.win_pct - moe) * 100, 0), '-', format_number((sc.win_pct + moe) * 100, 0), '%') AS win_range,\n",
+        "       format_number(sc.mae_model - sc.mae_close, 2) AS market_gap,\n",
         "       concat(format_number(sc.distance, 2), ' pts (past seasons: ', format_number(comp.past_distance, 2), ')') AS distance_label,\n",
         "       concat(sc.wins, '-', sc.losses) AS record,\n",
-        "       1.96 * sqrt(sc.win_pct * (1 - sc.win_pct) / (sc.wins + sc.losses)) AS moe,\n",
         "       concat(format_number(sc.win_pct * 100, 1), '% (range ',\n",
         "              format_number((sc.win_pct - moe) * 100, 0), '-',\n",
         "              format_number((sc.win_pct + moe) * 100, 0), '%)') AS win_pct_label,\n",
@@ -68,7 +75,8 @@
         "       CASE WHEN sc.win_pct - moe > 0.524 THEN 'Ahead of break-even'\n",
         "            WHEN sc.win_pct + moe < 0.524 THEN 'Behind break-even'\n",
         "            ELSE 'No edge so far' END AS verdict\n",
-        "FROM sc JOIN comp USING (scope)\n"
+        "FROM sc JOIN comp USING (scope)\n",
+        "ORDER BY scope_order\n"
       ]
     },
     {
@@ -353,21 +361,6 @@
       ]
     },
     {
-      "name": "ds_history",
-      "displayName": "Backtest: v1 vs. baseline",
-      "queryLines": [
-        "SELECT CAST(m.scope AS STRING) AS season,\n",
-        "       m.mean_abs_distance_to_close - b.mean_abs_distance_to_close AS v1_minus_baseline,\n",
-        "       CASE WHEN m.mean_abs_distance_to_close < b.mean_abs_distance_to_close THEN 'v1 closer to the line'\n",
-        "            ELSE 'Baseline closer to the line' END AS direction\n",
-        "FROM workspace.shac.gold_scorecard_metric_2_distance_to_close m\n",
-        "JOIN workspace.shac.gold_scorecard_metric_2_distance_to_close b\n",
-        "  ON b.scope = m.scope AND b.close_source = m.close_source AND b.predictor = 'torvik_baseline'\n",
-        "WHERE m.close_source = 'cbbd' AND m.predictor = 'margin_model' AND m.scope <> 'pooled'\n",
-        "ORDER BY season\n"
-      ]
-    },
-    {
       "name": "ds_pooled",
       "displayName": "Backtest pooled",
       "queryLines": [
@@ -567,15 +560,15 @@
             "multilineTextboxSpec": {
               "lines": [
                 "## Is v1 beating the market?\n",
-                "The frozen v1 model prices every 2026-27 game before tip. It is judged on how close its spread lands to the **closing line** (the market's final, sharpest number) and on whether its side covers. Early-season numbers always run rougher, so every figure is set against **past seasons at the same point in the year**. Research, not betting advice.\n"
+                "v1 is judged against the **closing line**, the market's final number, and every figure is compared with past seasons at the same point in the year. Research, not betting advice.\n"
               ]
             }
           },
           "position": {
             "x": 0,
             "y": 0,
-            "width": 4,
-            "height": 3
+            "width": 6,
+            "height": 2
           }
         },
         {
@@ -614,67 +607,20 @@
                 "showTitle": true,
                 "title": "Verdict",
                 "showDescription": true,
-                "description": "Live games. An edge needs the whole win % range above 52.4%."
-              }
-            }
-          },
-          "position": {
-            "x": 4,
-            "y": 0,
-            "width": 2,
-            "height": 3
-          }
-        },
-        {
-          "widget": {
-            "name": "c_dist_live",
-            "queries": [
-              {
-                "name": "main_query",
-                "query": {
-                  "datasetName": "ds_kpi",
-                  "fields": [
-                    {
-                      "name": "distance_label",
-                      "expression": "`distance_label`"
-                    }
-                  ],
-                  "disaggregated": true,
-                  "filters": [
-                    {
-                      "expression": "`scope` = 'Live'"
-                    }
-                  ]
-                }
-              }
-            ],
-            "spec": {
-              "version": 2,
-              "widgetType": "counter",
-              "encodings": {
-                "value": {
-                  "fieldName": "distance_label",
-                  "displayName": "Live · Distance to close"
-                }
-              },
-              "frame": {
-                "showTitle": true,
-                "title": "Live · Distance to close",
-                "showDescription": true,
-                "description": "Lower is better. In brackets: past seasons over the same weeks."
+                "description": "Live games. An edge needs the whole win % range above 52.4% break-even."
               }
             }
           },
           "position": {
             "x": 0,
-            "y": 3,
-            "width": 2,
+            "y": 2,
+            "width": 3,
             "height": 3
           }
         },
         {
           "widget": {
-            "name": "c_rec_live",
+            "name": "c_hero",
             "queries": [
               {
                 "name": "main_query",
@@ -682,8 +628,8 @@
                   "datasetName": "ds_kpi",
                   "fields": [
                     {
-                      "name": "record",
-                      "expression": "`record`"
+                      "name": "distance_hero",
+                      "expression": "`distance_hero`"
                     }
                   ],
                   "disaggregated": true,
@@ -700,73 +646,28 @@
               "widgetType": "counter",
               "encodings": {
                 "value": {
-                  "fieldName": "record",
-                  "displayName": "Live · Record"
+                  "fieldName": "distance_hero",
+                  "displayName": "Live · distance to close"
                 }
               },
               "frame": {
                 "showTitle": true,
-                "title": "Live · Record"
-              }
-            }
-          },
-          "position": {
-            "x": 2,
-            "y": 3,
-            "width": 1,
-            "height": 3
-          }
-        },
-        {
-          "widget": {
-            "name": "c_pct_live",
-            "queries": [
-              {
-                "name": "main_query",
-                "query": {
-                  "datasetName": "ds_kpi",
-                  "fields": [
-                    {
-                      "name": "win_pct_label",
-                      "expression": "`win_pct_label`"
-                    }
-                  ],
-                  "disaggregated": true,
-                  "filters": [
-                    {
-                      "expression": "`scope` = 'Live'"
-                    }
-                  ]
-                }
-              }
-            ],
-            "spec": {
-              "version": 2,
-              "widgetType": "counter",
-              "encodings": {
-                "value": {
-                  "fieldName": "win_pct_label",
-                  "displayName": "Live · Win % vs. the close"
-                }
-              },
-              "frame": {
-                "showTitle": true,
-                "title": "Live · Win % vs. the close",
+                "title": "Live · distance to close",
                 "showDescription": true,
-                "description": "Break-even is 52.4%. The range is where the true rate plausibly sits."
+                "description": "Average points between v1's spread and the closing line. Lower is better."
               }
             }
           },
           "position": {
             "x": 3,
-            "y": 3,
-            "width": 2,
+            "y": 2,
+            "width": 3,
             "height": 3
           }
         },
         {
           "widget": {
-            "name": "c_mkt_live",
+            "name": "tbl_kpi",
             "queries": [
               {
                 "name": "main_query",
@@ -774,227 +675,284 @@
                   "datasetName": "ds_kpi",
                   "fields": [
                     {
-                      "name": "market_gap_label",
-                      "expression": "`market_gap_label`"
+                      "name": "scope",
+                      "expression": "`scope`"
+                    },
+                    {
+                      "name": "n_games",
+                      "expression": "`n_games`"
+                    },
+                    {
+                      "name": "distance",
+                      "expression": "`distance`"
+                    },
+                    {
+                      "name": "past_distance",
+                      "expression": "`past_distance`"
+                    },
+                    {
+                      "name": "record",
+                      "expression": "`record`"
+                    },
+                    {
+                      "name": "win_pct_text",
+                      "expression": "`win_pct_text`"
+                    },
+                    {
+                      "name": "win_range",
+                      "expression": "`win_range`"
+                    },
+                    {
+                      "name": "market_gap",
+                      "expression": "`market_gap`"
                     }
                   ],
-                  "disaggregated": true,
-                  "filters": [
-                    {
-                      "expression": "`scope` = 'Live'"
-                    }
-                  ]
+                  "disaggregated": true
                 }
               }
             ],
             "spec": {
-              "version": 2,
-              "widgetType": "counter",
+              "version": 1,
+              "widgetType": "table",
               "encodings": {
-                "value": {
-                  "fieldName": "market_gap_label",
-                  "displayName": "Live · Market closer by"
-                }
+                "columns": [
+                  {
+                    "fieldName": "scope",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100000,
+                    "title": "Games",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Games"
+                  },
+                  {
+                    "fieldName": "n_games",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "integer",
+                    "displayAs": "integer",
+                    "visible": true,
+                    "order": 100001,
+                    "title": "Count",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Count"
+                  },
+                  {
+                    "fieldName": "distance",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100002,
+                    "title": "Distance to close",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Distance to close"
+                  },
+                  {
+                    "fieldName": "past_distance",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100003,
+                    "title": "Past seasons, same weeks",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Past seasons, same weeks"
+                  },
+                  {
+                    "fieldName": "record",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100004,
+                    "title": "Record",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Record"
+                  },
+                  {
+                    "fieldName": "win_pct_text",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100005,
+                    "title": "Win %",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Win %"
+                  },
+                  {
+                    "fieldName": "win_range",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100006,
+                    "title": "Plausible range",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Plausible range"
+                  },
+                  {
+                    "fieldName": "market_gap",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100007,
+                    "title": "Market closer by (pts)",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Market closer by (pts)"
+                  }
+                ]
               },
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
               "frame": {
                 "showTitle": true,
-                "title": "Live · Market closer by",
+                "title": "This season against the market",
                 "showDescription": true,
-                "description": "How much closer the closing line was to the final score."
-              }
-            }
-          },
-          "position": {
-            "x": 5,
-            "y": 3,
-            "width": 1,
-            "height": 3
-          }
-        },
-        {
-          "widget": {
-            "name": "c_dist_season",
-            "queries": [
-              {
-                "name": "main_query",
-                "query": {
-                  "datasetName": "ds_kpi",
-                  "fields": [
-                    {
-                      "name": "distance_label",
-                      "expression": "`distance_label`"
-                    }
-                  ],
-                  "disaggregated": true,
-                  "filters": [
-                    {
-                      "expression": "`scope` = 'Full season'"
-                    }
-                  ]
-                }
-              }
-            ],
-            "spec": {
-              "version": 2,
-              "widgetType": "counter",
-              "encodings": {
-                "value": {
-                  "fieldName": "distance_label",
-                  "displayName": "Full season · Distance to close"
-                }
-              },
-              "frame": {
-                "showTitle": true,
-                "title": "Full season · Distance to close",
-                "showDescription": true,
-                "description": "Lower is better. In brackets: past seasons over the same weeks."
+                "description": "Live: priced before tip since Nov 23. Full season: every game, rebuilt nightly. Break-even is 52.4%."
               }
             }
           },
           "position": {
             "x": 0,
-            "y": 6,
-            "width": 2,
-            "height": 3
-          }
-        },
-        {
-          "widget": {
-            "name": "c_rec_season",
-            "queries": [
-              {
-                "name": "main_query",
-                "query": {
-                  "datasetName": "ds_kpi",
-                  "fields": [
-                    {
-                      "name": "record",
-                      "expression": "`record`"
-                    }
-                  ],
-                  "disaggregated": true,
-                  "filters": [
-                    {
-                      "expression": "`scope` = 'Full season'"
-                    }
-                  ]
-                }
-              }
-            ],
-            "spec": {
-              "version": 2,
-              "widgetType": "counter",
-              "encodings": {
-                "value": {
-                  "fieldName": "record",
-                  "displayName": "Full season · Record"
-                }
-              },
-              "frame": {
-                "showTitle": true,
-                "title": "Full season · Record"
-              }
-            }
-          },
-          "position": {
-            "x": 2,
-            "y": 6,
-            "width": 1,
-            "height": 3
-          }
-        },
-        {
-          "widget": {
-            "name": "c_pct_season",
-            "queries": [
-              {
-                "name": "main_query",
-                "query": {
-                  "datasetName": "ds_kpi",
-                  "fields": [
-                    {
-                      "name": "win_pct_label",
-                      "expression": "`win_pct_label`"
-                    }
-                  ],
-                  "disaggregated": true,
-                  "filters": [
-                    {
-                      "expression": "`scope` = 'Full season'"
-                    }
-                  ]
-                }
-              }
-            ],
-            "spec": {
-              "version": 2,
-              "widgetType": "counter",
-              "encodings": {
-                "value": {
-                  "fieldName": "win_pct_label",
-                  "displayName": "Full season · Win % vs. the close"
-                }
-              },
-              "frame": {
-                "showTitle": true,
-                "title": "Full season · Win % vs. the close",
-                "showDescription": true,
-                "description": "Break-even is 52.4%. The range is where the true rate plausibly sits."
-              }
-            }
-          },
-          "position": {
-            "x": 3,
-            "y": 6,
-            "width": 2,
-            "height": 3
-          }
-        },
-        {
-          "widget": {
-            "name": "c_mkt_season",
-            "queries": [
-              {
-                "name": "main_query",
-                "query": {
-                  "datasetName": "ds_kpi",
-                  "fields": [
-                    {
-                      "name": "market_gap_label",
-                      "expression": "`market_gap_label`"
-                    }
-                  ],
-                  "disaggregated": true,
-                  "filters": [
-                    {
-                      "expression": "`scope` = 'Full season'"
-                    }
-                  ]
-                }
-              }
-            ],
-            "spec": {
-              "version": 2,
-              "widgetType": "counter",
-              "encodings": {
-                "value": {
-                  "fieldName": "market_gap_label",
-                  "displayName": "Full season · Market closer by"
-                }
-              },
-              "frame": {
-                "showTitle": true,
-                "title": "Full season · Market closer by",
-                "showDescription": true,
-                "description": "How much closer the closing line was to the final score."
-              }
-            }
-          },
-          "position": {
-            "x": 5,
-            "y": 6,
-            "width": 1,
-            "height": 3
+            "y": 5,
+            "width": 6,
+            "height": 4
           }
         },
         {
@@ -1106,7 +1064,7 @@
             "x": 0,
             "y": 9,
             "width": 3,
-            "height": 7
+            "height": 8
           }
         },
         {
@@ -1218,7 +1176,7 @@
             "x": 3,
             "y": 9,
             "width": 3,
-            "height": 7
+            "height": 8
           }
         },
         {
@@ -1226,15 +1184,15 @@
             "name": "t_gloss",
             "multilineTextboxSpec": {
               "lines": [
-                "**Live**: games the nightly job priced before tip, its last number before the game (since Nov 23). **Full season**: every 2026-27 game, rebuilt nightly with only the ratings published before each tip. **Distance to close**: points between the model's spread and the closing line. **Record / win %**: the model takes the side its number favors against the close and wins if that side covers. **Market closer by**: the closing line's average miss of the final score, subtracted from v1's.\n"
+                "**Distance to close**: points between v1's spread and the closing line. **Record**: v1 takes the side its number favors against the close and wins if that side covers. **Plausible range**: where the true win rate likely sits given the sample (95%). **Market closer by**: how much nearer the closing line came to the final score than v1 did.\n"
               ]
             }
           },
           "position": {
             "x": 0,
-            "y": 16,
+            "y": 17,
             "width": 6,
-            "height": 3
+            "height": 2
           }
         }
       ]
@@ -2193,117 +2151,18 @@
         },
         {
           "widget": {
-            "name": "b_hist",
-            "queries": [
-              {
-                "name": "main_query",
-                "query": {
-                  "datasetName": "ds_history",
-                  "fields": [
-                    {
-                      "name": "season",
-                      "expression": "`season`"
-                    },
-                    {
-                      "name": "v1_minus_baseline",
-                      "expression": "`v1_minus_baseline`"
-                    },
-                    {
-                      "name": "direction",
-                      "expression": "`direction`"
-                    }
-                  ],
-                  "disaggregated": true
-                }
-              }
-            ],
-            "spec": {
-              "version": 3,
-              "widgetType": "bar",
-              "encodings": {
-                "x": {
-                  "fieldName": "season",
-                  "scale": {
-                    "type": "categorical",
-                    "sort": {
-                      "by": "natural-order"
-                    }
-                  },
-                  "displayName": "season"
-                },
-                "y": {
-                  "fieldName": "v1_minus_baseline",
-                  "scale": {
-                    "type": "quantitative"
-                  },
-                  "displayName": "points (below zero = v1 closer)",
-                  "format": {
-                    "type": "number-plain",
-                    "decimalPlaces": {
-                      "type": "exact",
-                      "places": 3
-                    }
-                  }
-                },
-                "color": {
-                  "fieldName": "direction",
-                  "displayName": "direction",
-                  "scale": {
-                    "type": "categorical",
-                    "mappings": [
-                      {
-                        "value": "Baseline closer to the line",
-                        "color": "#e34948"
-                      },
-                      {
-                        "value": "Break-even (52.4%)",
-                        "color": "#52514e"
-                      },
-                      {
-                        "value": "Easier than its spreads suggest",
-                        "color": "#2a78d6"
-                      },
-                      {
-                        "value": "Harder than its spreads suggest",
-                        "color": "#e34948"
-                      },
-                      {
-                        "value": "Past seasons (2023-26)",
-                        "color": "#898781"
-                      },
-                      {
-                        "value": "Past seasons, same weeks",
-                        "color": "#898781"
-                      },
-                      {
-                        "value": "This season",
-                        "color": "#2a78d6"
-                      },
-                      {
-                        "value": "This season, live",
-                        "color": "#eb6834"
-                      },
-                      {
-                        "value": "v1 closer to the line",
-                        "color": "#2a78d6"
-                      }
-                    ]
-                  }
-                }
-              },
-              "frame": {
-                "showTitle": true,
-                "title": "v1 minus baseline, by held-out season",
-                "showDescription": true,
-                "description": "2021 (the COVID season) is scored but not used for training."
-              }
+            "name": "t_hist",
+            "multilineTextboxSpec": {
+              "lines": [
+                "**v1 is essentially the baseline.** In every held-out season v1 lands within 0.04 points of the plain Torvik baseline, on distances of about 2 points. It is slightly closer in 4 of 5 seasons, most in 2025 and 2026. That is why the case study treats v1 and Torvik as the same model, and why the market, not the baseline, is the bar.\n"
+              ]
             }
           },
           "position": {
             "x": 0,
             "y": 5,
             "width": 3,
-            "height": 7
+            "height": 4
           }
         },
         {
