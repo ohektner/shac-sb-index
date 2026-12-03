@@ -1,178 +1,475 @@
 {
   "datasets": [
     {
-      "name": "ds_score",
-      "displayName": "Season scorecard",
+      "name": "ds_kpi",
+      "displayName": "Headline figures",
       "queryLines": [
-        "SELECT scope, n_games, updated_through, wins, losses, win_pct,\n",
-        "       mean_abs_distance_to_close,\n",
-        "       concat(wins, '-', losses) AS record,\n",
-        "       1.96 * sqrt(win_pct * (1 - win_pct) / (wins + losses)) AS moe,\n",
-        "       concat(format_number(win_pct * 100, 1), '% (',\n",
-        "              format_number((win_pct - moe) * 100, 0), '-',\n",
-        "              format_number((win_pct + moe) * 100, 0), '%)') AS win_pct_range,\n",
-        "       CASE WHEN win_pct - moe > 0.524 THEN 'Ahead of break-even'\n",
-        "            WHEN win_pct + moe < 0.524 THEN 'Behind break-even'\n",
-        "            ELSE 'No edge so far' END AS verdict,\n",
-        "       concat(format_number(mean_abs_distance_to_close, 2), ' pts') AS distance_label,\n",
-        "       mae_model, mae_close\n",
-        "FROM workspace.shac.gold_season_scorecard\n"
+        "WITH opening AS (\n",
+        "  SELECT season, min(d) AS opening_day\n",
+        "  FROM (\n",
+        "    SELECT season, to_date(from_utc_timestamp(tip_at, 'America/New_York')) AS d, count(*) AS n\n",
+        "    FROM workspace.shac.gold_game_history\n",
+        "    WHERE season BETWEEN 2023 AND 2027\n",
+        "    GROUP BY 1, 2\n",
+        "  )\n",
+        "  WHERE n >= 20\n",
+        "  GROUP BY 1\n",
+        "),\n",
+        "live AS (\n",
+        "  SELECT game_id, pred_margin FROM (\n",
+        "    SELECT game_id, pred_margin,\n",
+        "           row_number() OVER (PARTITION BY game_id ORDER BY scored_at DESC) AS rn\n",
+        "    FROM workspace.shac.gold_prediction_log\n",
+        "    WHERE scored_at < tip_at\n",
+        "  ) WHERE rn = 1\n",
+        "),\n",
+        "preds AS (\n",
+        "  SELECT 'Live' AS scope, game_id, pred_margin FROM live\n",
+        "  UNION ALL\n",
+        "  SELECT 'Full season', game_id, pred_margin FROM workspace.shac.gold_live_predictions\n",
+        "  UNION ALL\n",
+        "  SELECT 'Past seasons', game_id, pred_margin FROM workspace.shac.gold_model_predictions\n",
+        "  WHERE predictor = 'margin_model' AND feature_set = 'core'\n",
+        "),\n",
+        "per_game AS (\n",
+        "  SELECT p.scope, g.season, g.game_id, g.home_team_id, g.away_team_id,\n",
+        "         g.cbbd_close_home_spread AS close_home_spread,\n",
+        "         CAST(greatest(1, floor(datediff(to_date(from_utc_timestamp(g.tip_at, 'America/New_York')),\n",
+        "                                         o.opening_day) / 7) + 1) AS INT) AS week,\n",
+        "         abs(p.pred_margin + g.cbbd_close_home_spread) AS distance,\n",
+        "         CASE WHEN sign(p.pred_margin + g.cbbd_close_home_spread) = 0 THEN NULL\n",
+        "              WHEN sign(p.pred_margin + g.cbbd_close_home_spread) * (g.home_margin + g.cbbd_close_home_spread) > 0 THEN 'win'\n",
+        "              WHEN sign(p.pred_margin + g.cbbd_close_home_spread) * (g.home_margin + g.cbbd_close_home_spread) < 0 THEN 'loss'\n",
+        "              ELSE 'push' END AS ats\n",
+        "  FROM preds p\n",
+        "  JOIN workspace.shac.gold_game_history g USING (game_id)\n",
+        "  JOIN opening o USING (season)\n",
+        "  WHERE g.status = 'final' AND g.home_margin IS NOT NULL AND g.cbbd_close_home_spread IS NOT NULL\n",
+        "    AND (p.scope = 'Past seasons') = (g.season BETWEEN 2023 AND 2026)\n",
+        "),\n",
+        "current_week AS (SELECT max(week) AS mw FROM per_game WHERE scope = 'Full season'),\n",
+        "cur AS (SELECT scope, week, count(*) AS n FROM per_game WHERE scope <> 'Past seasons' GROUP BY 1, 2),\n",
+        "past AS (SELECT week, avg(distance) AS d FROM per_game WHERE scope = 'Past seasons' GROUP BY 1),\n",
+        "comp AS (SELECT c.scope, sum(c.n * past.d) / sum(c.n) AS past_distance FROM cur c JOIN past USING (week) GROUP BY 1),\n",
+        "sc AS (\n",
+        "  SELECT CASE scope WHEN 'live' THEN 'Live' ELSE 'Full season' END AS scope,\n",
+        "         n_games, updated_through, wins, losses, win_pct, mean_abs_distance_to_close AS distance,\n",
+        "         mae_model, mae_close\n",
+        "  FROM workspace.shac.gold_season_scorecard\n",
+        ")\n",
+        "SELECT sc.scope, sc.n_games, sc.updated_through,\n",
+        "       concat(format_number(sc.distance, 2), ' pts (past seasons: ', format_number(comp.past_distance, 2), ')') AS distance_label,\n",
+        "       concat(sc.wins, '-', sc.losses) AS record,\n",
+        "       1.96 * sqrt(sc.win_pct * (1 - sc.win_pct) / (sc.wins + sc.losses)) AS moe,\n",
+        "       concat(format_number(sc.win_pct * 100, 1), '% (range ',\n",
+        "              format_number((sc.win_pct - moe) * 100, 0), '-',\n",
+        "              format_number((sc.win_pct + moe) * 100, 0), '%)') AS win_pct_label,\n",
+        "       concat(format_number(sc.mae_model - sc.mae_close, 2), ' pts') AS market_gap_label,\n",
+        "       CASE WHEN sc.win_pct - moe > 0.524 THEN 'Ahead of break-even'\n",
+        "            WHEN sc.win_pct + moe < 0.524 THEN 'Behind break-even'\n",
+        "            ELSE 'No edge so far' END AS verdict\n",
+        "FROM sc JOIN comp USING (scope)\n"
       ]
     },
     {
       "name": "ds_dist_lines",
       "displayName": "Distance to close, running",
       "queryLines": [
-        "WITH w AS (SELECT * FROM workspace.shac.gold_season_weekly),\n",
-        "live_weeks AS (SELECT count(*) AS n FROM w WHERE scope = 'live'),\n",
+        "WITH opening AS (\n",
+        "  SELECT season, min(d) AS opening_day\n",
+        "  FROM (\n",
+        "    SELECT season, to_date(from_utc_timestamp(tip_at, 'America/New_York')) AS d, count(*) AS n\n",
+        "    FROM workspace.shac.gold_game_history\n",
+        "    WHERE season BETWEEN 2023 AND 2027\n",
+        "    GROUP BY 1, 2\n",
+        "  )\n",
+        "  WHERE n >= 20\n",
+        "  GROUP BY 1\n",
+        "),\n",
+        "live AS (\n",
+        "  SELECT game_id, pred_margin FROM (\n",
+        "    SELECT game_id, pred_margin,\n",
+        "           row_number() OVER (PARTITION BY game_id ORDER BY scored_at DESC) AS rn\n",
+        "    FROM workspace.shac.gold_prediction_log\n",
+        "    WHERE scored_at < tip_at\n",
+        "  ) WHERE rn = 1\n",
+        "),\n",
+        "preds AS (\n",
+        "  SELECT 'Live' AS scope, game_id, pred_margin FROM live\n",
+        "  UNION ALL\n",
+        "  SELECT 'Full season', game_id, pred_margin FROM workspace.shac.gold_live_predictions\n",
+        "  UNION ALL\n",
+        "  SELECT 'Past seasons', game_id, pred_margin FROM workspace.shac.gold_model_predictions\n",
+        "  WHERE predictor = 'margin_model' AND feature_set = 'core'\n",
+        "),\n",
+        "per_game AS (\n",
+        "  SELECT p.scope, g.season, g.game_id, g.home_team_id, g.away_team_id,\n",
+        "         g.cbbd_close_home_spread AS close_home_spread,\n",
+        "         CAST(greatest(1, floor(datediff(to_date(from_utc_timestamp(g.tip_at, 'America/New_York')),\n",
+        "                                         o.opening_day) / 7) + 1) AS INT) AS week,\n",
+        "         abs(p.pred_margin + g.cbbd_close_home_spread) AS distance,\n",
+        "         CASE WHEN sign(p.pred_margin + g.cbbd_close_home_spread) = 0 THEN NULL\n",
+        "              WHEN sign(p.pred_margin + g.cbbd_close_home_spread) * (g.home_margin + g.cbbd_close_home_spread) > 0 THEN 'win'\n",
+        "              WHEN sign(p.pred_margin + g.cbbd_close_home_spread) * (g.home_margin + g.cbbd_close_home_spread) < 0 THEN 'loss'\n",
+        "              ELSE 'push' END AS ats\n",
+        "  FROM preds p\n",
+        "  JOIN workspace.shac.gold_game_history g USING (game_id)\n",
+        "  JOIN opening o USING (season)\n",
+        "  WHERE g.status = 'final' AND g.home_margin IS NOT NULL AND g.cbbd_close_home_spread IS NOT NULL\n",
+        "    AND (p.scope = 'Past seasons') = (g.season BETWEEN 2023 AND 2026)\n",
+        "),\n",
+        "current_week AS (SELECT max(week) AS mw FROM per_game WHERE scope = 'Full season'),\n",
+        "live_weeks AS (SELECT count(DISTINCT week) AS n FROM per_game WHERE scope = 'Live'),\n",
+        "wk AS (\n",
+        "  SELECT scope, week, sum(distance) AS s, count(*) AS n,\n",
+        "         count_if(ats = 'win') AS w, count_if(ats IN ('win', 'loss')) AS wl\n",
+        "  FROM per_game GROUP BY 1, 2\n",
+        "),\n",
+        "run AS (\n",
+        "  SELECT scope, week,\n",
+        "         sum(s) OVER win / sum(n) OVER win AS running_distance,\n",
+        "         sum(w) OVER win / sum(wl) OVER win AS running_win_pct\n",
+        "  FROM wk\n",
+        "  WINDOW win AS (PARTITION BY scope ORDER BY week)\n",
+        "),\n",
         "shown AS (\n",
-        "  SELECT w.* FROM w CROSS JOIN live_weeks\n",
-        "  WHERE w.cum_games >= 50 AND (w.scope = 'season' OR live_weeks.n >= 3)\n",
+        "  SELECT run.* FROM run CROSS JOIN current_week CROSS JOIN live_weeks\n",
+        "  WHERE run.week <= current_week.mw AND (run.scope <> 'Live' OR live_weeks.n >= 3)\n",
         ")\n",
-        "SELECT week_start, scope AS series, cum_mean_abs_distance AS distance_to_close FROM shown\n",
-        "UNION ALL\n",
-        "SELECT DISTINCT s.week_start, 'v1 backtest average, 2023-26', m.mean_abs_distance_to_close\n",
-        "FROM shown s CROSS JOIN workspace.shac.gold_scorecard_metric_2_distance_to_close m\n",
-        "WHERE m.close_source = 'cbbd' AND m.predictor = 'margin_model' AND m.scope = 'pooled'\n"
+        "SELECT CASE scope WHEN 'Full season' THEN 'This season'\n",
+        "                         WHEN 'Live' THEN 'This season, live'\n",
+        "                         ELSE 'Past seasons (2023-26)' END AS series, week, running_distance AS distance_to_close\n",
+        "FROM shown\n"
       ]
     },
     {
       "name": "ds_pct_lines",
       "displayName": "Win %, running",
       "queryLines": [
-        "WITH w AS (SELECT * FROM workspace.shac.gold_season_weekly),\n",
-        "live_weeks AS (SELECT count(*) AS n FROM w WHERE scope = 'live'),\n",
-        "shown AS (\n",
-        "  SELECT w.* FROM w CROSS JOIN live_weeks\n",
-        "  WHERE w.cum_games >= 50 AND (w.scope = 'season' OR live_weeks.n >= 3)\n",
-        ")\n",
-        "SELECT week_start, scope AS series, cum_win_pct AS win_pct FROM shown\n",
-        "UNION ALL\n",
-        "SELECT DISTINCT week_start, 'break-even (52.4%)', 0.524 FROM shown\n"
-      ]
-    },
-    {
-      "name": "ds_games",
-      "displayName": "Games",
-      "queryLines": [
-        "WITH graded AS (\n",
-        "  SELECT g.game_id, g.tip_at, g.neutral_site, g.conference_game, g.home_margin,\n",
-        "         g.home_team_id, g.away_team_id,\n",
-        "         p.pred_margin, g.cbbd_close_home_spread AS close_home_spread,\n",
-        "         abs(p.pred_margin + g.cbbd_close_home_spread) AS distance_to_close,\n",
-        "         CASE WHEN g.cbbd_close_home_spread IS NULL OR sign(p.pred_margin + g.cbbd_close_home_spread) = 0 THEN NULL\n",
+        "WITH opening AS (\n",
+        "  SELECT season, min(d) AS opening_day\n",
+        "  FROM (\n",
+        "    SELECT season, to_date(from_utc_timestamp(tip_at, 'America/New_York')) AS d, count(*) AS n\n",
+        "    FROM workspace.shac.gold_game_history\n",
+        "    WHERE season BETWEEN 2023 AND 2027\n",
+        "    GROUP BY 1, 2\n",
+        "  )\n",
+        "  WHERE n >= 20\n",
+        "  GROUP BY 1\n",
+        "),\n",
+        "live AS (\n",
+        "  SELECT game_id, pred_margin FROM (\n",
+        "    SELECT game_id, pred_margin,\n",
+        "           row_number() OVER (PARTITION BY game_id ORDER BY scored_at DESC) AS rn\n",
+        "    FROM workspace.shac.gold_prediction_log\n",
+        "    WHERE scored_at < tip_at\n",
+        "  ) WHERE rn = 1\n",
+        "),\n",
+        "preds AS (\n",
+        "  SELECT 'Live' AS scope, game_id, pred_margin FROM live\n",
+        "  UNION ALL\n",
+        "  SELECT 'Full season', game_id, pred_margin FROM workspace.shac.gold_live_predictions\n",
+        "  UNION ALL\n",
+        "  SELECT 'Past seasons', game_id, pred_margin FROM workspace.shac.gold_model_predictions\n",
+        "  WHERE predictor = 'margin_model' AND feature_set = 'core'\n",
+        "),\n",
+        "per_game AS (\n",
+        "  SELECT p.scope, g.season, g.game_id, g.home_team_id, g.away_team_id,\n",
+        "         g.cbbd_close_home_spread AS close_home_spread,\n",
+        "         CAST(greatest(1, floor(datediff(to_date(from_utc_timestamp(g.tip_at, 'America/New_York')),\n",
+        "                                         o.opening_day) / 7) + 1) AS INT) AS week,\n",
+        "         abs(p.pred_margin + g.cbbd_close_home_spread) AS distance,\n",
+        "         CASE WHEN sign(p.pred_margin + g.cbbd_close_home_spread) = 0 THEN NULL\n",
         "              WHEN sign(p.pred_margin + g.cbbd_close_home_spread) * (g.home_margin + g.cbbd_close_home_spread) > 0 THEN 'win'\n",
         "              WHEN sign(p.pred_margin + g.cbbd_close_home_spread) * (g.home_margin + g.cbbd_close_home_spread) < 0 THEN 'loss'\n",
-        "              ELSE 'push' END AS ats_result\n",
-        "  FROM workspace.shac.gold_live_predictions p\n",
+        "              ELSE 'push' END AS ats\n",
+        "  FROM preds p\n",
         "  JOIN workspace.shac.gold_game_history g USING (game_id)\n",
+        "  JOIN opening o USING (season)\n",
         "  WHERE g.status = 'final' AND g.home_margin IS NOT NULL AND g.cbbd_close_home_spread IS NOT NULL\n",
+        "    AND (p.scope = 'Past seasons') = (g.season BETWEEN 2023 AND 2026)\n",
+        "),\n",
+        "current_week AS (SELECT max(week) AS mw FROM per_game WHERE scope = 'Full season'),\n",
+        "live_weeks AS (SELECT count(DISTINCT week) AS n FROM per_game WHERE scope = 'Live'),\n",
+        "wk AS (\n",
+        "  SELECT scope, week, sum(distance) AS s, count(*) AS n,\n",
+        "         count_if(ats = 'win') AS w, count_if(ats IN ('win', 'loss')) AS wl\n",
+        "  FROM per_game GROUP BY 1, 2\n",
+        "),\n",
+        "run AS (\n",
+        "  SELECT scope, week,\n",
+        "         sum(s) OVER win / sum(n) OVER win AS running_distance,\n",
+        "         sum(w) OVER win / sum(wl) OVER win AS running_win_pct\n",
+        "  FROM wk\n",
+        "  WINDOW win AS (PARTITION BY scope ORDER BY week)\n",
+        "),\n",
+        "shown AS (\n",
+        "  SELECT run.* FROM run CROSS JOIN current_week CROSS JOIN live_weeks\n",
+        "  WHERE run.week <= current_week.mw AND (run.scope <> 'Live' OR live_weeks.n >= 3)\n",
         ")\n",
-        "SELECT CAST(from_utc_timestamp(gr.tip_at, 'America/New_York') AS DATE) AS game_date,\n",
-        "       concat(a.name, CASE WHEN gr.neutral_site THEN ' vs. ' ELSE ' at ' END, h.name) AS matchup,\n",
-        "       CASE WHEN gr.conference_game THEN h.conference ELSE 'Non-conference' END AS conference,\n",
-        "       concat(h.name, ' ', CASE WHEN -gr.pred_margin > 0 THEN '+' ELSE '' END, format_number(-gr.pred_margin, 1)) AS model_line,\n",
-        "       concat(h.name, ' ', CASE WHEN gr.close_home_spread > 0 THEN '+' ELSE '' END, format_number(gr.close_home_spread, 1)) AS closing_line,\n",
-        "       round(gr.distance_to_close, 1) AS disagreement,\n",
-        "       CASE WHEN gr.pred_margin + gr.close_home_spread > 0 THEN h.name ELSE a.name END AS model_side,\n",
-        "       concat(r.away_points, '-', r.home_points) AS final_score,\n",
-        "       CASE gr.ats_result WHEN 'win' THEN 'Yes' WHEN 'loss' THEN 'No' WHEN 'push' THEN 'Push' END AS model_side_covered\n",
-        "FROM graded gr\n",
-        "JOIN workspace.shac.ref_teams h ON h.team_id = gr.home_team_id\n",
-        "JOIN workspace.shac.ref_teams a ON a.team_id = gr.away_team_id\n",
-        "JOIN workspace.shac.silver_results r ON r.game_id = gr.game_id\n"
+        "SELECT CASE scope WHEN 'Full season' THEN 'This season'\n",
+        "                         WHEN 'Live' THEN 'This season, live'\n",
+        "                         ELSE 'Past seasons (2023-26)' END AS series, week, running_win_pct AS win_pct\n",
+        "FROM shown\n",
+        "UNION ALL\n",
+        "SELECT DISTINCT 'Break-even (52.4%)', week, 0.524 FROM shown\n"
       ]
     },
     {
       "name": "ds_spread",
       "displayName": "By spread size",
       "queryLines": [
-        "WITH graded AS (\n",
-        "  SELECT g.game_id, g.tip_at, g.neutral_site, g.conference_game, g.home_margin,\n",
-        "         g.home_team_id, g.away_team_id,\n",
-        "         p.pred_margin, g.cbbd_close_home_spread AS close_home_spread,\n",
-        "         abs(p.pred_margin + g.cbbd_close_home_spread) AS distance_to_close,\n",
-        "         CASE WHEN g.cbbd_close_home_spread IS NULL OR sign(p.pred_margin + g.cbbd_close_home_spread) = 0 THEN NULL\n",
+        "WITH opening AS (\n",
+        "  SELECT season, min(d) AS opening_day\n",
+        "  FROM (\n",
+        "    SELECT season, to_date(from_utc_timestamp(tip_at, 'America/New_York')) AS d, count(*) AS n\n",
+        "    FROM workspace.shac.gold_game_history\n",
+        "    WHERE season BETWEEN 2023 AND 2027\n",
+        "    GROUP BY 1, 2\n",
+        "  )\n",
+        "  WHERE n >= 20\n",
+        "  GROUP BY 1\n",
+        "),\n",
+        "live AS (\n",
+        "  SELECT game_id, pred_margin FROM (\n",
+        "    SELECT game_id, pred_margin,\n",
+        "           row_number() OVER (PARTITION BY game_id ORDER BY scored_at DESC) AS rn\n",
+        "    FROM workspace.shac.gold_prediction_log\n",
+        "    WHERE scored_at < tip_at\n",
+        "  ) WHERE rn = 1\n",
+        "),\n",
+        "preds AS (\n",
+        "  SELECT 'Live' AS scope, game_id, pred_margin FROM live\n",
+        "  UNION ALL\n",
+        "  SELECT 'Full season', game_id, pred_margin FROM workspace.shac.gold_live_predictions\n",
+        "  UNION ALL\n",
+        "  SELECT 'Past seasons', game_id, pred_margin FROM workspace.shac.gold_model_predictions\n",
+        "  WHERE predictor = 'margin_model' AND feature_set = 'core'\n",
+        "),\n",
+        "per_game AS (\n",
+        "  SELECT p.scope, g.season, g.game_id, g.home_team_id, g.away_team_id,\n",
+        "         g.cbbd_close_home_spread AS close_home_spread,\n",
+        "         CAST(greatest(1, floor(datediff(to_date(from_utc_timestamp(g.tip_at, 'America/New_York')),\n",
+        "                                         o.opening_day) / 7) + 1) AS INT) AS week,\n",
+        "         abs(p.pred_margin + g.cbbd_close_home_spread) AS distance,\n",
+        "         CASE WHEN sign(p.pred_margin + g.cbbd_close_home_spread) = 0 THEN NULL\n",
         "              WHEN sign(p.pred_margin + g.cbbd_close_home_spread) * (g.home_margin + g.cbbd_close_home_spread) > 0 THEN 'win'\n",
         "              WHEN sign(p.pred_margin + g.cbbd_close_home_spread) * (g.home_margin + g.cbbd_close_home_spread) < 0 THEN 'loss'\n",
-        "              ELSE 'push' END AS ats_result\n",
-        "  FROM workspace.shac.gold_live_predictions p\n",
+        "              ELSE 'push' END AS ats\n",
+        "  FROM preds p\n",
         "  JOIN workspace.shac.gold_game_history g USING (game_id)\n",
+        "  JOIN opening o USING (season)\n",
         "  WHERE g.status = 'final' AND g.home_margin IS NOT NULL AND g.cbbd_close_home_spread IS NOT NULL\n",
-        ")\n",
-        "SELECT CASE WHEN abs(close_home_spread) <= 3 THEN '1. 0-3'\n",
-        "            WHEN abs(close_home_spread) <= 7 THEN '2. 3.5-7'\n",
-        "            WHEN abs(close_home_spread) <= 12 THEN '3. 7.5-12'\n",
-        "            ELSE '4. 12.5+' END AS closing_spread_size,\n",
+        "    AND (p.scope = 'Past seasons') = (g.season BETWEEN 2023 AND 2026)\n",
+        "),\n",
+        "current_week AS (SELECT max(week) AS mw FROM per_game WHERE scope = 'Full season')\n",
+        "SELECT CASE scope WHEN 'Full season' THEN 'This season' ELSE 'Past seasons, same weeks' END AS series,\n",
+        "       CASE WHEN abs(close_home_spread) <= 3 THEN '0-3 pts'\n",
+        "            WHEN abs(close_home_spread) <= 7 THEN '3.5-7 pts'\n",
+        "            WHEN abs(close_home_spread) <= 12 THEN '7.5-12 pts'\n",
+        "            ELSE '12.5+ pts' END AS spread_size,\n",
+        "       min(CASE WHEN abs(close_home_spread) <= 3 THEN 1\n",
+        "            WHEN abs(close_home_spread) <= 7 THEN 2\n",
+        "            WHEN abs(close_home_spread) <= 12 THEN 3\n",
+        "            ELSE 4 END) AS bucket_order,\n",
         "       count(*) AS games,\n",
-        "       avg(distance_to_close) AS distance_to_close,\n",
-        "       count_if(ats_result = 'win') / nullif(count_if(ats_result IN ('win', 'loss')), 0) AS win_pct\n",
-        "FROM graded\n",
-        "GROUP BY 1\n"
+        "       avg(distance) AS distance_to_close\n",
+        "FROM per_game CROSS JOIN current_week\n",
+        "WHERE scope IN ('Full season', 'Past seasons') AND week <= current_week.mw\n",
+        "GROUP BY 1, 2\n",
+        "ORDER BY bucket_order, series\n"
       ]
     },
     {
       "name": "ds_conf",
       "displayName": "By conference",
       "queryLines": [
-        "WITH graded AS (\n",
-        "  SELECT g.game_id, g.tip_at, g.neutral_site, g.conference_game, g.home_margin,\n",
-        "         g.home_team_id, g.away_team_id,\n",
-        "         p.pred_margin, g.cbbd_close_home_spread AS close_home_spread,\n",
-        "         abs(p.pred_margin + g.cbbd_close_home_spread) AS distance_to_close,\n",
-        "         CASE WHEN g.cbbd_close_home_spread IS NULL OR sign(p.pred_margin + g.cbbd_close_home_spread) = 0 THEN NULL\n",
+        "WITH opening AS (\n",
+        "  SELECT season, min(d) AS opening_day\n",
+        "  FROM (\n",
+        "    SELECT season, to_date(from_utc_timestamp(tip_at, 'America/New_York')) AS d, count(*) AS n\n",
+        "    FROM workspace.shac.gold_game_history\n",
+        "    WHERE season BETWEEN 2023 AND 2027\n",
+        "    GROUP BY 1, 2\n",
+        "  )\n",
+        "  WHERE n >= 20\n",
+        "  GROUP BY 1\n",
+        "),\n",
+        "live AS (\n",
+        "  SELECT game_id, pred_margin FROM (\n",
+        "    SELECT game_id, pred_margin,\n",
+        "           row_number() OVER (PARTITION BY game_id ORDER BY scored_at DESC) AS rn\n",
+        "    FROM workspace.shac.gold_prediction_log\n",
+        "    WHERE scored_at < tip_at\n",
+        "  ) WHERE rn = 1\n",
+        "),\n",
+        "preds AS (\n",
+        "  SELECT 'Live' AS scope, game_id, pred_margin FROM live\n",
+        "  UNION ALL\n",
+        "  SELECT 'Full season', game_id, pred_margin FROM workspace.shac.gold_live_predictions\n",
+        "  UNION ALL\n",
+        "  SELECT 'Past seasons', game_id, pred_margin FROM workspace.shac.gold_model_predictions\n",
+        "  WHERE predictor = 'margin_model' AND feature_set = 'core'\n",
+        "),\n",
+        "per_game AS (\n",
+        "  SELECT p.scope, g.season, g.game_id, g.home_team_id, g.away_team_id,\n",
+        "         g.cbbd_close_home_spread AS close_home_spread,\n",
+        "         CAST(greatest(1, floor(datediff(to_date(from_utc_timestamp(g.tip_at, 'America/New_York')),\n",
+        "                                         o.opening_day) / 7) + 1) AS INT) AS week,\n",
+        "         abs(p.pred_margin + g.cbbd_close_home_spread) AS distance,\n",
+        "         CASE WHEN sign(p.pred_margin + g.cbbd_close_home_spread) = 0 THEN NULL\n",
         "              WHEN sign(p.pred_margin + g.cbbd_close_home_spread) * (g.home_margin + g.cbbd_close_home_spread) > 0 THEN 'win'\n",
         "              WHEN sign(p.pred_margin + g.cbbd_close_home_spread) * (g.home_margin + g.cbbd_close_home_spread) < 0 THEN 'loss'\n",
-        "              ELSE 'push' END AS ats_result\n",
-        "  FROM workspace.shac.gold_live_predictions p\n",
+        "              ELSE 'push' END AS ats\n",
+        "  FROM preds p\n",
         "  JOIN workspace.shac.gold_game_history g USING (game_id)\n",
+        "  JOIN opening o USING (season)\n",
         "  WHERE g.status = 'final' AND g.home_margin IS NOT NULL AND g.cbbd_close_home_spread IS NOT NULL\n",
+        "    AND (p.scope = 'Past seasons') = (g.season BETWEEN 2023 AND 2026)\n",
         "),\n",
+        "current_week AS (SELECT max(week) AS mw FROM per_game WHERE scope = 'Full season'),\n",
+        "season_games AS (SELECT *, CASE WHEN abs(close_home_spread) <= 3 THEN '0-3 pts'\n",
+        "            WHEN abs(close_home_spread) <= 7 THEN '3.5-7 pts'\n",
+        "            WHEN abs(close_home_spread) <= 12 THEN '7.5-12 pts'\n",
+        "            ELSE '12.5+ pts' END AS spread_size FROM per_game WHERE scope = 'Full season'),\n",
+        "bucket_avg AS (SELECT spread_size, avg(distance) AS typical FROM season_games GROUP BY 1),\n",
         "team_games AS (\n",
-        "  SELECT home_team_id AS team_id, distance_to_close FROM graded\n",
+        "  SELECT home_team_id AS team_id, distance, spread_size FROM season_games\n",
         "  UNION ALL\n",
-        "  SELECT away_team_id, distance_to_close FROM graded\n",
+        "  SELECT away_team_id, distance, spread_size FROM season_games\n",
         ")\n",
-        "SELECT t.conference, count(*) AS team_games, avg(tg.distance_to_close) AS distance_to_close\n",
-        "FROM team_games tg JOIN workspace.shac.ref_teams t USING (team_id)\n",
+        "SELECT t.conference,\n",
+        "       count(*) AS team_games,\n",
+        "       avg(tg.distance - b.typical) AS vs_typical,\n",
+        "       CASE WHEN avg(tg.distance - b.typical) > 0 THEN 'Harder than its spreads suggest'\n",
+        "            ELSE 'Easier than its spreads suggest' END AS direction\n",
+        "FROM team_games tg\n",
+        "JOIN bucket_avg b USING (spread_size)\n",
+        "JOIN workspace.shac.ref_teams t USING (team_id)\n",
         "WHERE t.conference IS NOT NULL\n",
         "GROUP BY 1\n",
-        "HAVING count(*) >= 40\n"
-      ]
-    },
-    {
-      "name": "ds_mae",
-      "displayName": "Error vs. final margin",
-      "queryLines": [
-        "SELECT scope, 'v1 model' AS predictor, mae_model AS error FROM workspace.shac.gold_season_scorecard\n",
-        "UNION ALL\n",
-        "SELECT scope, 'closing line', mae_close FROM workspace.shac.gold_season_scorecard\n"
+        "HAVING count(*) >= 40\n",
+        "ORDER BY vs_typical DESC\n"
       ]
     },
     {
       "name": "ds_history",
-      "displayName": "Backtest by season",
+      "displayName": "Backtest: v1 vs. baseline",
       "queryLines": [
-        "SELECT CAST(scope AS STRING) AS season,\n",
-        "       CASE predictor WHEN 'margin_model' THEN 'v1 model' ELSE 'Torvik baseline' END AS predictor,\n",
-        "       n_games, mean_abs_distance_to_close\n",
+        "SELECT CAST(m.scope AS STRING) AS season,\n",
+        "       m.mean_abs_distance_to_close - b.mean_abs_distance_to_close AS v1_minus_baseline,\n",
+        "       CASE WHEN m.mean_abs_distance_to_close < b.mean_abs_distance_to_close THEN 'v1 closer to the line'\n",
+        "            ELSE 'Baseline closer to the line' END AS direction\n",
+        "FROM workspace.shac.gold_scorecard_metric_2_distance_to_close m\n",
+        "JOIN workspace.shac.gold_scorecard_metric_2_distance_to_close b\n",
+        "  ON b.scope = m.scope AND b.close_source = m.close_source AND b.predictor = 'torvik_baseline'\n",
+        "WHERE m.close_source = 'cbbd' AND m.predictor = 'margin_model' AND m.scope <> 'pooled'\n",
+        "ORDER BY season\n"
+      ]
+    },
+    {
+      "name": "ds_pooled",
+      "displayName": "Backtest pooled",
+      "queryLines": [
+        "SELECT concat(format_number(max(CASE WHEN predictor = 'margin_model' THEN mean_abs_distance_to_close END), 3),\n",
+        "              ' vs. ',\n",
+        "              format_number(max(CASE WHEN predictor = 'torvik_baseline' THEN mean_abs_distance_to_close END), 3)) AS pooled_label,\n",
+        "       max(n_games) AS games\n",
         "FROM workspace.shac.gold_scorecard_metric_2_distance_to_close\n",
-        "WHERE close_source = 'cbbd' AND scope <> 'pooled'\n"
+        "WHERE close_source = 'cbbd' AND scope = 'pooled'\n"
       ]
     },
     {
       "name": "ds_inputs",
       "displayName": "Inputs tried",
       "queryLines": [
-        "SELECT concat(CASE feature_set\n",
-        "                WHEN 'early' THEN 'Early-season form'\n",
-        "                WHEN 'rest' THEN 'Rest days'\n",
-        "                WHEN 'split' THEN 'Offense vs. defense'\n",
-        "                WHEN 'conf' THEN 'Conference home court'\n",
-        "              END, ' (better in ', seasons_better, ' of 3)') AS input,\n",
-        "       gain_vs_core AS error_reduction, 2 * gain_se AS uncertainty\n",
+        "SELECT CASE feature_set\n",
+        "         WHEN 'early' THEN 'Early-season form'\n",
+        "         WHEN 'rest' THEN 'Rest days'\n",
+        "         WHEN 'split' THEN 'Offense vs. defense'\n",
+        "         WHEN 'conf' THEN 'Conference home court'\n",
+        "       END AS input,\n",
+        "       round(gain_vs_core, 4) AS error_change,\n",
+        "       concat('+/- ', format_number(2 * gain_se, 4)) AS uncertainty,\n",
+        "       concat(seasons_better, ' of 3') AS seasons_better,\n",
+        "       'Not kept' AS decision\n",
         "FROM workspace.shac.gold_feature_comparison\n",
-        "WHERE feature_set <> 'core'\n"
+        "WHERE feature_set <> 'core'\n",
+        "ORDER BY gain_vs_core DESC\n"
+      ]
+    },
+    {
+      "name": "ds_games",
+      "displayName": "Games",
+      "queryLines": [
+        "WITH opening AS (\n",
+        "  SELECT season, min(d) AS opening_day\n",
+        "  FROM (\n",
+        "    SELECT season, to_date(from_utc_timestamp(tip_at, 'America/New_York')) AS d, count(*) AS n\n",
+        "    FROM workspace.shac.gold_game_history\n",
+        "    WHERE season BETWEEN 2023 AND 2027\n",
+        "    GROUP BY 1, 2\n",
+        "  )\n",
+        "  WHERE n >= 20\n",
+        "  GROUP BY 1\n",
+        "),\n",
+        "live AS (\n",
+        "  SELECT game_id, pred_margin FROM (\n",
+        "    SELECT game_id, pred_margin,\n",
+        "           row_number() OVER (PARTITION BY game_id ORDER BY scored_at DESC) AS rn\n",
+        "    FROM workspace.shac.gold_prediction_log\n",
+        "    WHERE scored_at < tip_at\n",
+        "  ) WHERE rn = 1\n",
+        "),\n",
+        "preds AS (\n",
+        "  SELECT 'Live' AS scope, game_id, pred_margin FROM live\n",
+        "  UNION ALL\n",
+        "  SELECT 'Full season', game_id, pred_margin FROM workspace.shac.gold_live_predictions\n",
+        "  UNION ALL\n",
+        "  SELECT 'Past seasons', game_id, pred_margin FROM workspace.shac.gold_model_predictions\n",
+        "  WHERE predictor = 'margin_model' AND feature_set = 'core'\n",
+        "),\n",
+        "per_game AS (\n",
+        "  SELECT p.scope, g.season, g.game_id, g.home_team_id, g.away_team_id,\n",
+        "         g.cbbd_close_home_spread AS close_home_spread,\n",
+        "         CAST(greatest(1, floor(datediff(to_date(from_utc_timestamp(g.tip_at, 'America/New_York')),\n",
+        "                                         o.opening_day) / 7) + 1) AS INT) AS week,\n",
+        "         abs(p.pred_margin + g.cbbd_close_home_spread) AS distance,\n",
+        "         CASE WHEN sign(p.pred_margin + g.cbbd_close_home_spread) = 0 THEN NULL\n",
+        "              WHEN sign(p.pred_margin + g.cbbd_close_home_spread) * (g.home_margin + g.cbbd_close_home_spread) > 0 THEN 'win'\n",
+        "              WHEN sign(p.pred_margin + g.cbbd_close_home_spread) * (g.home_margin + g.cbbd_close_home_spread) < 0 THEN 'loss'\n",
+        "              ELSE 'push' END AS ats\n",
+        "  FROM preds p\n",
+        "  JOIN workspace.shac.gold_game_history g USING (game_id)\n",
+        "  JOIN opening o USING (season)\n",
+        "  WHERE g.status = 'final' AND g.home_margin IS NOT NULL AND g.cbbd_close_home_spread IS NOT NULL\n",
+        "    AND (p.scope = 'Past seasons') = (g.season BETWEEN 2023 AND 2026)\n",
+        "),\n",
+        "current_week AS (SELECT max(week) AS mw FROM per_game WHERE scope = 'Full season'),\n",
+        "season_games AS (SELECT * FROM per_game WHERE scope = 'Full season'),\n",
+        "live_ids AS (SELECT game_id FROM per_game WHERE scope = 'Live')\n",
+        "SELECT CAST(from_utc_timestamp(g.tip_at, 'America/New_York') AS DATE) AS game_date,\n",
+        "       concat(a.name, CASE WHEN g.neutral_site THEN ' vs. ' ELSE ' at ' END, h.name) AS matchup,\n",
+        "       CASE WHEN g.conference_game THEN h.conference ELSE 'Non-conference' END AS conference,\n",
+        "       CASE WHEN abs(sg.close_home_spread) <= 3 THEN '0-3 pts'\n",
+        "            WHEN abs(sg.close_home_spread) <= 7 THEN '3.5-7 pts'\n",
+        "            WHEN abs(sg.close_home_spread) <= 12 THEN '7.5-12 pts'\n",
+        "            ELSE '12.5+ pts' END AS spread_size,\n",
+        "       concat(h.name, ' ', CASE WHEN -p.pred_margin > 0 THEN '+' ELSE '' END, format_number(-p.pred_margin, 1)) AS model_line,\n",
+        "       concat(h.name, ' ', CASE WHEN sg.close_home_spread > 0 THEN '+' ELSE '' END, format_number(sg.close_home_spread, 1)) AS closing_line,\n",
+        "       round(sg.distance, 1) AS disagreement,\n",
+        "       CASE WHEN p.pred_margin + sg.close_home_spread > 0 THEN h.name ELSE a.name END AS model_side,\n",
+        "       concat(r.away_points, '-', r.home_points) AS final_score,\n",
+        "       CASE sg.ats WHEN 'win' THEN 'Yes' WHEN 'loss' THEN 'No' WHEN 'push' THEN 'Push' END AS covered,\n",
+        "       CASE WHEN l.game_id IS NOT NULL THEN 'Yes' ELSE 'No' END AS priced_before_tip\n",
+        "FROM season_games sg\n",
+        "JOIN workspace.shac.gold_live_predictions p USING (game_id)\n",
+        "JOIN workspace.shac.gold_game_history g USING (game_id)\n",
+        "JOIN workspace.shac.ref_teams h ON h.team_id = g.home_team_id\n",
+        "JOIN workspace.shac.ref_teams a ON a.team_id = g.away_team_id\n",
+        "JOIN workspace.shac.silver_results r USING (game_id)\n",
+        "LEFT JOIN live_ids l USING (game_id)\n",
+        "ORDER BY game_date DESC, disagreement DESC\n"
       ]
     },
     {
@@ -196,14 +493,18 @@
         "  FROM system.lakeflow.job_run_timeline r JOIN jobs j USING (job_id)\n",
         "  WHERE r.result_state IS NOT NULL AND r.period_end_time > current_timestamp() - INTERVAL 7 DAYS\n",
         "  GROUP BY j.name\n",
+        "),\n",
+        "job_label AS (\n",
+        "  SELECT name,\n",
+        "         concat(CASE WHEN state = 'SUCCEEDED' THEN '✓ Succeeded' ELSE concat('⚠ ', initcap(state)) END,\n",
+        "                ', ', format_number((unix_timestamp(current_timestamp()) - unix_timestamp(ended)) / 3600, 0), ' h ago') AS label\n",
+        "  FROM runs\n",
         ")\n",
         "SELECT\n",
-        "  concat(CASE WHEN torvik_h > 48 THEN 'STALE' ELSE 'OK' END, ' - ', format_number(torvik_h, 1), ' h old') AS torvik_status,\n",
-        "  concat(CASE WHEN games_h > 48 THEN 'STALE' ELSE 'OK' END, ' - ', format_number(games_h, 1), ' h old') AS games_status,\n",
-        "  (SELECT concat(state, ' - ', format_number((unix_timestamp(current_timestamp()) - unix_timestamp(ended)) / 3600, 0), ' h ago')\n",
-        "     FROM runs WHERE name = 'shac nightly') AS nightly_status,\n",
-        "  (SELECT concat(state, ' - ', format_number((unix_timestamp(current_timestamp()) - unix_timestamp(ended)) / 3600, 0), ' h ago')\n",
-        "     FROM runs WHERE name = 'shac watchdog') AS watchdog_status\n",
+        "  concat(CASE WHEN torvik_h > 48 THEN '⚠ Stale' ELSE '✓ OK' END, ', ', format_number(torvik_h, 0), ' h old') AS torvik_status,\n",
+        "  concat(CASE WHEN games_h > 48 THEN '⚠ Stale' ELSE '✓ OK' END, ', ', format_number(games_h, 0), ' h old') AS games_status,\n",
+        "  coalesce((SELECT label FROM job_label WHERE name = 'shac nightly'), '⚠ No run in 7 days') AS nightly_status,\n",
+        "  coalesce((SELECT label FROM job_label WHERE name = 'shac watchdog'), '⚠ No run in 7 days') AS watchdog_status\n",
         "FROM fresh\n"
       ]
     },
@@ -223,7 +524,8 @@
         "       e.passed_records AS rows_passed, e.failed_records AS rows_dropped,\n",
         "       CAST(timestamp AS DATE) AS last_run\n",
         "FROM flat\n",
-        "QUALIFY row_number() OVER (PARTITION BY e.dataset, e.name ORDER BY timestamp DESC) = 1\n"
+        "QUALIFY row_number() OVER (PARTITION BY e.dataset, e.name ORDER BY timestamp DESC) = 1\n",
+        "ORDER BY rows_dropped DESC\n"
       ]
     },
     {
@@ -239,7 +541,8 @@
         "JOIN workspace.shac.ref_teams a ON a.team_id = g.away_team_id\n",
         "WHERE g.season = 2027 AND g.status = 'final' AND g.home_margin IS NOT NULL\n",
         "  AND (p.game_id IS NULL OR g.cbbd_close_home_spread IS NULL)\n",
-        "  AND g.tip_at > current_timestamp() - INTERVAL 14 DAYS\n"
+        "  AND g.tip_at > current_timestamp() - INTERVAL 14 DAYS\n",
+        "ORDER BY game_date DESC\n"
       ]
     },
     {
@@ -263,16 +566,16 @@
             "name": "t_season",
             "multilineTextboxSpec": {
               "lines": [
-                "## 2026-27 season, live\n",
-                "The frozen v1 model prices every game before tip. Headline: how far its number was from the closing line. Research, not betting advice.\n"
+                "## Is v1 beating the market?\n",
+                "The frozen v1 model prices every 2026-27 game before tip. It is judged on how close its spread lands to the **closing line** (the market's final, sharpest number) and on whether its side covers. Early-season numbers always run rougher, so every figure is set against **past seasons at the same point in the year**. Research, not betting advice.\n"
               ]
             }
           },
           "position": {
             "x": 0,
             "y": 0,
-            "width": 6,
-            "height": 2
+            "width": 4,
+            "height": 3
           }
         },
         {
@@ -282,7 +585,7 @@
               {
                 "name": "main_query",
                 "query": {
-                  "datasetName": "ds_score",
+                  "datasetName": "ds_kpi",
                   "fields": [
                     {
                       "name": "verdict",
@@ -292,8 +595,7 @@
                   "disaggregated": true,
                   "filters": [
                     {
-                      "name": "f",
-                      "expression": "`scope` = 'live'"
+                      "expression": "`scope` = 'Live'"
                     }
                   ]
                 }
@@ -305,32 +607,32 @@
               "encodings": {
                 "value": {
                   "fieldName": "verdict",
-                  "displayName": "Verdict (live)"
+                  "displayName": "Verdict"
                 }
               },
               "frame": {
                 "showTitle": true,
-                "title": "Verdict (live)",
+                "title": "Verdict",
                 "showDescription": true,
-                "description": "Edge only if the whole 95% win % range clears 52.4% break-even."
+                "description": "Live games. An edge needs the whole win % range above 52.4%."
               }
             }
           },
           "position": {
-            "x": 0,
-            "y": 2,
+            "x": 4,
+            "y": 0,
             "width": 2,
             "height": 3
           }
         },
         {
           "widget": {
-            "name": "c_dist",
+            "name": "c_dist_live",
             "queries": [
               {
                 "name": "main_query",
                 "query": {
-                  "datasetName": "ds_score",
+                  "datasetName": "ds_kpi",
                   "fields": [
                     {
                       "name": "distance_label",
@@ -340,8 +642,7 @@
                   "disaggregated": true,
                   "filters": [
                     {
-                      "name": "f",
-                      "expression": "`scope` = 'live'"
+                      "expression": "`scope` = 'Live'"
                     }
                   ]
                 }
@@ -353,32 +654,32 @@
               "encodings": {
                 "value": {
                   "fieldName": "distance_label",
-                  "displayName": "Distance to close (live)"
+                  "displayName": "Live · Distance to close"
                 }
               },
               "frame": {
                 "showTitle": true,
-                "title": "Distance to close (live)",
+                "title": "Live · Distance to close",
                 "showDescription": true,
-                "description": "Backtest average: 1.99"
+                "description": "Lower is better. In brackets: past seasons over the same weeks."
               }
             }
           },
           "position": {
-            "x": 2,
-            "y": 2,
-            "width": 1,
+            "x": 0,
+            "y": 3,
+            "width": 2,
             "height": 3
           }
         },
         {
           "widget": {
-            "name": "c_rec",
+            "name": "c_rec_live",
             "queries": [
               {
                 "name": "main_query",
                 "query": {
-                  "datasetName": "ds_score",
+                  "datasetName": "ds_kpi",
                   "fields": [
                     {
                       "name": "record",
@@ -388,8 +689,7 @@
                   "disaggregated": true,
                   "filters": [
                     {
-                      "name": "f",
-                      "expression": "`scope` = 'live'"
+                      "expression": "`scope` = 'Live'"
                     }
                   ]
                 }
@@ -401,41 +701,40 @@
               "encodings": {
                 "value": {
                   "fieldName": "record",
-                  "displayName": "Record vs. close (live)"
+                  "displayName": "Live · Record"
                 }
               },
               "frame": {
                 "showTitle": true,
-                "title": "Record vs. close (live)"
+                "title": "Live · Record"
               }
             }
           },
           "position": {
-            "x": 3,
-            "y": 2,
+            "x": 2,
+            "y": 3,
             "width": 1,
             "height": 3
           }
         },
         {
           "widget": {
-            "name": "c_pct",
+            "name": "c_pct_live",
             "queries": [
               {
                 "name": "main_query",
                 "query": {
-                  "datasetName": "ds_score",
+                  "datasetName": "ds_kpi",
                   "fields": [
                     {
-                      "name": "win_pct_range",
-                      "expression": "`win_pct_range`"
+                      "name": "win_pct_label",
+                      "expression": "`win_pct_label`"
                     }
                   ],
                   "disaggregated": true,
                   "filters": [
                     {
-                      "name": "f",
-                      "expression": "`scope` = 'live'"
+                      "expression": "`scope` = 'Live'"
                     }
                   ]
                 }
@@ -446,22 +745,255 @@
               "widgetType": "counter",
               "encodings": {
                 "value": {
-                  "fieldName": "win_pct_range",
-                  "displayName": "Win % (95% range)"
+                  "fieldName": "win_pct_label",
+                  "displayName": "Live · Win % vs. the close"
                 }
               },
               "frame": {
                 "showTitle": true,
-                "title": "Win % (95% range)",
+                "title": "Live · Win % vs. the close",
                 "showDescription": true,
-                "description": "Break-even is 52.4%."
+                "description": "Break-even is 52.4%. The range is where the true rate plausibly sits."
               }
             }
           },
           "position": {
-            "x": 4,
-            "y": 2,
+            "x": 3,
+            "y": 3,
             "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "c_mkt_live",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_kpi",
+                  "fields": [
+                    {
+                      "name": "market_gap_label",
+                      "expression": "`market_gap_label`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "filters": [
+                    {
+                      "expression": "`scope` = 'Live'"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "market_gap_label",
+                  "displayName": "Live · Market closer by"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Live · Market closer by",
+                "showDescription": true,
+                "description": "How much closer the closing line was to the final score."
+              }
+            }
+          },
+          "position": {
+            "x": 5,
+            "y": 3,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "c_dist_season",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_kpi",
+                  "fields": [
+                    {
+                      "name": "distance_label",
+                      "expression": "`distance_label`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "filters": [
+                    {
+                      "expression": "`scope` = 'Full season'"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "distance_label",
+                  "displayName": "Full season · Distance to close"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Full season · Distance to close",
+                "showDescription": true,
+                "description": "Lower is better. In brackets: past seasons over the same weeks."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 6,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "c_rec_season",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_kpi",
+                  "fields": [
+                    {
+                      "name": "record",
+                      "expression": "`record`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "filters": [
+                    {
+                      "expression": "`scope` = 'Full season'"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "record",
+                  "displayName": "Full season · Record"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Full season · Record"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 6,
+            "width": 1,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "c_pct_season",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_kpi",
+                  "fields": [
+                    {
+                      "name": "win_pct_label",
+                      "expression": "`win_pct_label`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "filters": [
+                    {
+                      "expression": "`scope` = 'Full season'"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "win_pct_label",
+                  "displayName": "Full season · Win % vs. the close"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Full season · Win % vs. the close",
+                "showDescription": true,
+                "description": "Break-even is 52.4%. The range is where the true rate plausibly sits."
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 6,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "c_mkt_season",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_kpi",
+                  "fields": [
+                    {
+                      "name": "market_gap_label",
+                      "expression": "`market_gap_label`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "filters": [
+                    {
+                      "expression": "`scope` = 'Full season'"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "market_gap_label",
+                  "displayName": "Full season · Market closer by"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Full season · Market closer by",
+                "showDescription": true,
+                "description": "How much closer the closing line was to the final score."
+              }
+            }
+          },
+          "position": {
+            "x": 5,
+            "y": 6,
+            "width": 1,
             "height": 3
           }
         },
@@ -475,8 +1007,8 @@
                   "datasetName": "ds_dist_lines",
                   "fields": [
                     {
-                      "name": "week_start",
-                      "expression": "`week_start`"
+                      "name": "week",
+                      "expression": "`week`"
                     },
                     {
                       "name": "distance_to_close",
@@ -496,18 +1028,18 @@
               "widgetType": "line",
               "encodings": {
                 "x": {
-                  "fieldName": "week_start",
+                  "fieldName": "week",
                   "scale": {
-                    "type": "temporal"
+                    "type": "quantitative"
                   },
-                  "displayName": "week"
+                  "displayName": "week of season"
                 },
                 "y": {
                   "fieldName": "distance_to_close",
                   "scale": {
                     "type": "quantitative"
                   },
-                  "displayName": "points",
+                  "displayName": "points from the closing line",
                   "format": {
                     "type": "number-plain",
                     "decimalPlaces": {
@@ -518,25 +1050,63 @@
                 },
                 "color": {
                   "fieldName": "series",
+                  "displayName": "series",
                   "scale": {
-                    "type": "categorical"
-                  },
-                  "displayName": "series"
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Baseline closer to the line",
+                        "color": "#e34948"
+                      },
+                      {
+                        "value": "Break-even (52.4%)",
+                        "color": "#52514e"
+                      },
+                      {
+                        "value": "Easier than its spreads suggest",
+                        "color": "#2a78d6"
+                      },
+                      {
+                        "value": "Harder than its spreads suggest",
+                        "color": "#e34948"
+                      },
+                      {
+                        "value": "Past seasons (2023-26)",
+                        "color": "#898781"
+                      },
+                      {
+                        "value": "Past seasons, same weeks",
+                        "color": "#898781"
+                      },
+                      {
+                        "value": "This season",
+                        "color": "#2a78d6"
+                      },
+                      {
+                        "value": "This season, live",
+                        "color": "#eb6834"
+                      },
+                      {
+                        "value": "v1 closer to the line",
+                        "color": "#2a78d6"
+                      }
+                    ]
+                  }
                 }
               },
               "frame": {
                 "showTitle": true,
-                "title": "Distance to close, season to date",
+                "title": "Distance to close vs. past seasons at the same point",
                 "showDescription": true,
-                "description": "Lower is better. The live line appears once it has 3 weeks."
+                "description": "Running average by week of the season; lower is better. Early weeks always run high."
               }
             }
           },
           "position": {
             "x": 0,
-            "y": 5,
+            "y": 9,
             "width": 3,
-            "height": 6
+            "height": 7
           }
         },
         {
@@ -549,8 +1119,8 @@
                   "datasetName": "ds_pct_lines",
                   "fields": [
                     {
-                      "name": "week_start",
-                      "expression": "`week_start`"
+                      "name": "week",
+                      "expression": "`week`"
                     },
                     {
                       "name": "win_pct",
@@ -570,11 +1140,11 @@
               "widgetType": "line",
               "encodings": {
                 "x": {
-                  "fieldName": "week_start",
+                  "fieldName": "week",
                   "scale": {
-                    "type": "temporal"
+                    "type": "quantitative"
                   },
-                  "displayName": "week"
+                  "displayName": "week of season"
                 },
                 "y": {
                   "fieldName": "win_pct",
@@ -592,23 +1162,63 @@
                 },
                 "color": {
                   "fieldName": "series",
+                  "displayName": "series",
                   "scale": {
-                    "type": "categorical"
-                  },
-                  "displayName": "series"
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Baseline closer to the line",
+                        "color": "#e34948"
+                      },
+                      {
+                        "value": "Break-even (52.4%)",
+                        "color": "#52514e"
+                      },
+                      {
+                        "value": "Easier than its spreads suggest",
+                        "color": "#2a78d6"
+                      },
+                      {
+                        "value": "Harder than its spreads suggest",
+                        "color": "#e34948"
+                      },
+                      {
+                        "value": "Past seasons (2023-26)",
+                        "color": "#898781"
+                      },
+                      {
+                        "value": "Past seasons, same weeks",
+                        "color": "#898781"
+                      },
+                      {
+                        "value": "This season",
+                        "color": "#2a78d6"
+                      },
+                      {
+                        "value": "This season, live",
+                        "color": "#eb6834"
+                      },
+                      {
+                        "value": "v1 closer to the line",
+                        "color": "#2a78d6"
+                      }
+                    ]
+                  }
                 }
               },
               "frame": {
                 "showTitle": true,
-                "title": "Win % vs. the close, season to date"
+                "title": "Win % vs. the close, running",
+                "showDescription": true,
+                "description": "Break-even is 52.4%. Past seasons settled near 50%. The live line appears after 3 weeks."
               }
             }
           },
           "position": {
             "x": 3,
-            "y": 5,
+            "y": 9,
             "width": 3,
-            "height": 6
+            "height": 7
           }
         },
         {
@@ -616,13 +1226,13 @@
             "name": "t_gloss",
             "multilineTextboxSpec": {
               "lines": [
-                "**Distance to close**: the gap, in points, between the model's spread and the closing line (the market's last number). Lower is better; it is the headline measure. **Record / win %**: the model takes the side its number favors against the close; it wins if that side covers. **Break-even**: 52.4%, the win rate needed to cover the standard fee. **Live**: games the nightly job priced before tip. **Season**: every game, rebuilt nightly with ratings published before tip.\n"
+                "**Live**: games the nightly job priced before tip, its last number before the game (since Nov 23). **Full season**: every 2026-27 game, rebuilt nightly with only the ratings published before each tip. **Distance to close**: points between the model's spread and the closing line. **Record / win %**: the model takes the side its number favors against the close and wins if that side covers. **Market closer by**: the closing line's average miss of the final score, subtracted from v1's.\n"
               ]
             }
           },
           "position": {
             "x": 0,
-            "y": 11,
+            "y": 16,
             "width": 6,
             "height": 3
           }
@@ -639,7 +1249,7 @@
             "multilineTextboxSpec": {
               "lines": [
                 "## Every game\n",
-                "Each graded 2026-27 game: the model's line, the closing line, and whether the side the model favored covered. Click a column to sort (sort **disagreement** for the biggest splits); search matchups by team.\n"
+                "Each graded 2026-27 game, newest first. Sort **Disagreement** for the biggest splits with the market; search a team in **Matchup**.\n"
               ]
             }
           },
@@ -732,7 +1342,50 @@
           "position": {
             "x": 2,
             "y": 2,
-            "width": 2,
+            "width": 1,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "f_spread",
+            "queries": [
+              {
+                "name": "q_f_spread",
+                "query": {
+                  "datasetName": "ds_games",
+                  "fields": [
+                    {
+                      "name": "spread_size",
+                      "expression": "`spread_size`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "spread_size",
+                    "displayName": "Spread size",
+                    "queryName": "q_f_spread"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Spread size"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 1,
             "height": 2
           }
         },
@@ -746,8 +1399,8 @@
                   "datasetName": "ds_games",
                   "fields": [
                     {
-                      "name": "model_side_covered",
-                      "expression": "`model_side_covered`"
+                      "name": "covered",
+                      "expression": "`covered`"
                     }
                   ],
                   "disaggregated": false
@@ -760,7 +1413,7 @@
               "encodings": {
                 "fields": [
                   {
-                    "fieldName": "model_side_covered",
+                    "fieldName": "covered",
                     "displayName": "Model's side covered?",
                     "queryName": "q_f_cov"
                   }
@@ -775,7 +1428,50 @@
           "position": {
             "x": 4,
             "y": 2,
-            "width": 2,
+            "width": 1,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "f_live",
+            "queries": [
+              {
+                "name": "q_f_live",
+                "query": {
+                  "datasetName": "ds_games",
+                  "fields": [
+                    {
+                      "name": "priced_before_tip",
+                      "expression": "`priced_before_tip`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "priced_before_tip",
+                    "displayName": "Priced before tip?",
+                    "queryName": "q_f_live"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Priced before tip?"
+              }
+            }
+          },
+          "position": {
+            "x": 5,
+            "y": 2,
+            "width": 1,
             "height": 2
           }
         },
@@ -801,6 +1497,10 @@
                       "expression": "`conference`"
                     },
                     {
+                      "name": "spread_size",
+                      "expression": "`spread_size`"
+                    },
+                    {
                       "name": "model_line",
                       "expression": "`model_line`"
                     },
@@ -821,8 +1521,12 @@
                       "expression": "`final_score`"
                     },
                     {
-                      "name": "model_side_covered",
-                      "expression": "`model_side_covered`"
+                      "name": "covered",
+                      "expression": "`covered`"
+                    },
+                    {
+                      "name": "priced_before_tip",
+                      "expression": "`priced_before_tip`"
                     }
                   ],
                   "disaggregated": true
@@ -916,7 +1620,7 @@
                     "displayName": "Conference"
                   },
                   {
-                    "fieldName": "model_line",
+                    "fieldName": "spread_size",
                     "booleanValues": [
                       "false",
                       "true"
@@ -933,6 +1637,33 @@
                     "displayAs": "string",
                     "visible": true,
                     "order": 100003,
+                    "title": "Spread size",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Spread size"
+                  },
+                  {
+                    "fieldName": "model_line",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100004,
                     "title": "Model line",
                     "allowSearch": false,
                     "alignContent": "left",
@@ -959,7 +1690,7 @@
                     "type": "string",
                     "displayAs": "string",
                     "visible": true,
-                    "order": 100004,
+                    "order": 100005,
                     "title": "Closing line",
                     "allowSearch": false,
                     "alignContent": "left",
@@ -986,7 +1717,7 @@
                     "type": "float",
                     "displayAs": "float",
                     "visible": true,
-                    "order": 100005,
+                    "order": 100006,
                     "title": "Disagreement (pts)",
                     "allowSearch": false,
                     "alignContent": "right",
@@ -1013,7 +1744,7 @@
                     "type": "string",
                     "displayAs": "string",
                     "visible": true,
-                    "order": 100006,
+                    "order": 100007,
                     "title": "Model's side",
                     "allowSearch": false,
                     "alignContent": "left",
@@ -1040,7 +1771,7 @@
                     "type": "string",
                     "displayAs": "string",
                     "visible": true,
-                    "order": 100007,
+                    "order": 100008,
                     "title": "Final (away-home)",
                     "allowSearch": false,
                     "alignContent": "left",
@@ -1051,7 +1782,7 @@
                     "displayName": "Final (away-home)"
                   },
                   {
-                    "fieldName": "model_side_covered",
+                    "fieldName": "covered",
                     "booleanValues": [
                       "false",
                       "true"
@@ -1067,7 +1798,7 @@
                     "type": "string",
                     "displayAs": "string",
                     "visible": true,
-                    "order": 100008,
+                    "order": 100009,
                     "title": "Covered?",
                     "allowSearch": false,
                     "alignContent": "left",
@@ -1076,6 +1807,33 @@
                     "useMonospaceFont": false,
                     "preserveWhitespace": false,
                     "displayName": "Covered?"
+                  },
+                  {
+                    "fieldName": "priced_before_tip",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100010,
+                    "title": "Priced before tip?",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Priced before tip?"
                   }
                 ]
               },
@@ -1095,7 +1853,7 @@
             "x": 0,
             "y": 4,
             "width": 6,
-            "height": 12
+            "height": 14
           }
         }
       ]
@@ -1110,7 +1868,7 @@
             "multilineTextboxSpec": {
               "lines": [
                 "## Where it misses\n",
-                "Distance to close by the size of the closing spread and by conference (home and away games). Lopsided games are where the model and the market part most.\n"
+                "Against past seasons over the same weeks, close and mid-size games look normal. The gap is in lopsided games (12.5+ point spreads), the early-season mismatches where ratings are least settled.\n"
               ]
             }
           },
@@ -1131,12 +1889,16 @@
                   "datasetName": "ds_spread",
                   "fields": [
                     {
-                      "name": "closing_spread_size",
-                      "expression": "`closing_spread_size`"
+                      "name": "spread_size",
+                      "expression": "`spread_size`"
                     },
                     {
                       "name": "distance_to_close",
                       "expression": "`distance_to_close`"
+                    },
+                    {
+                      "name": "series",
+                      "expression": "`series`"
                     }
                   ],
                   "disaggregated": true
@@ -1148,18 +1910,21 @@
               "widgetType": "bar",
               "encodings": {
                 "x": {
-                  "fieldName": "closing_spread_size",
+                  "fieldName": "spread_size",
                   "scale": {
-                    "type": "categorical"
+                    "type": "categorical",
+                    "sort": {
+                      "by": "natural-order"
+                    }
                   },
-                  "displayName": "closing spread (pts)"
+                  "displayName": "closing spread"
                 },
                 "y": {
                   "fieldName": "distance_to_close",
                   "scale": {
                     "type": "quantitative"
                   },
-                  "displayName": "points",
+                  "displayName": "points from the closing line",
                   "format": {
                     "type": "number-plain",
                     "decimalPlaces": {
@@ -1167,11 +1932,61 @@
                       "places": 2
                     }
                   }
+                },
+                "color": {
+                  "fieldName": "series",
+                  "displayName": "series",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Baseline closer to the line",
+                        "color": "#e34948"
+                      },
+                      {
+                        "value": "Break-even (52.4%)",
+                        "color": "#52514e"
+                      },
+                      {
+                        "value": "Easier than its spreads suggest",
+                        "color": "#2a78d6"
+                      },
+                      {
+                        "value": "Harder than its spreads suggest",
+                        "color": "#e34948"
+                      },
+                      {
+                        "value": "Past seasons (2023-26)",
+                        "color": "#898781"
+                      },
+                      {
+                        "value": "Past seasons, same weeks",
+                        "color": "#898781"
+                      },
+                      {
+                        "value": "This season",
+                        "color": "#2a78d6"
+                      },
+                      {
+                        "value": "This season, live",
+                        "color": "#eb6834"
+                      },
+                      {
+                        "value": "v1 closer to the line",
+                        "color": "#2a78d6"
+                      }
+                    ]
+                  }
                 }
               },
               "frame": {
                 "showTitle": true,
-                "title": "Distance to close by spread size"
+                "title": "Distance to close by spread size: this season vs. past seasons",
+                "showDescription": true,
+                "description": "Past seasons limited to the same weeks of the season."
+              },
+              "mark": {
+                "layout": "group"
               }
             }
           },
@@ -1179,7 +1994,23 @@
             "x": 0,
             "y": 2,
             "width": 3,
-            "height": 6
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "t_conf_read",
+            "multilineTextboxSpec": {
+              "lines": [
+                "**Reading the conference chart.** A conference that plays many mismatches will always sit far from the line, so each game is compared with the season's average for games of the same spread size. Bars right of zero (red): harder to price than its spreads explain. Left (blue): easier. Home and away games both count; conferences with 40+ team-games.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 10,
+            "width": 3,
+            "height": 4
           }
         },
         {
@@ -1192,12 +2023,16 @@
                   "datasetName": "ds_conf",
                   "fields": [
                     {
+                      "name": "vs_typical",
+                      "expression": "`vs_typical`"
+                    },
+                    {
                       "name": "conference",
                       "expression": "`conference`"
                     },
                     {
-                      "name": "distance_to_close",
-                      "expression": "`distance_to_close`"
+                      "name": "direction",
+                      "expression": "`direction`"
                     }
                   ],
                   "disaggregated": true
@@ -1209,21 +2044,11 @@
               "widgetType": "bar",
               "encodings": {
                 "x": {
-                  "fieldName": "conference",
-                  "scale": {
-                    "type": "categorical",
-                    "sort": {
-                      "by": "y-reversed"
-                    }
-                  },
-                  "displayName": "conference"
-                },
-                "y": {
-                  "fieldName": "distance_to_close",
+                  "fieldName": "vs_typical",
                   "scale": {
                     "type": "quantitative"
                   },
-                  "displayName": "points",
+                  "displayName": "points above (+) or below (-) typical",
                   "format": {
                     "type": "number-plain",
                     "decimalPlaces": {
@@ -1231,13 +2056,66 @@
                       "places": 2
                     }
                   }
+                },
+                "y": {
+                  "fieldName": "conference",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "conference"
+                },
+                "color": {
+                  "fieldName": "direction",
+                  "displayName": "",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Baseline closer to the line",
+                        "color": "#e34948"
+                      },
+                      {
+                        "value": "Break-even (52.4%)",
+                        "color": "#52514e"
+                      },
+                      {
+                        "value": "Easier than its spreads suggest",
+                        "color": "#2a78d6"
+                      },
+                      {
+                        "value": "Harder than its spreads suggest",
+                        "color": "#e34948"
+                      },
+                      {
+                        "value": "Past seasons (2023-26)",
+                        "color": "#898781"
+                      },
+                      {
+                        "value": "Past seasons, same weeks",
+                        "color": "#898781"
+                      },
+                      {
+                        "value": "This season",
+                        "color": "#2a78d6"
+                      },
+                      {
+                        "value": "This season, live",
+                        "color": "#eb6834"
+                      },
+                      {
+                        "value": "v1 closer to the line",
+                        "color": "#2a78d6"
+                      }
+                    ]
+                  }
                 }
               },
               "frame": {
                 "showTitle": true,
-                "title": "Distance to close by conference",
-                "showDescription": true,
-                "description": "Conferences with 40+ team-games."
+                "title": "Conferences: distance to close vs. typical for their spreads"
               }
             }
           },
@@ -1245,151 +2123,14 @@
             "x": 3,
             "y": 2,
             "width": 3,
-            "height": 6
-          }
-        },
-        {
-          "widget": {
-            "name": "b_spread_pct",
-            "queries": [
-              {
-                "name": "main_query",
-                "query": {
-                  "datasetName": "ds_spread",
-                  "fields": [
-                    {
-                      "name": "closing_spread_size",
-                      "expression": "`closing_spread_size`"
-                    },
-                    {
-                      "name": "win_pct",
-                      "expression": "`win_pct`"
-                    }
-                  ],
-                  "disaggregated": true
-                }
-              }
-            ],
-            "spec": {
-              "version": 3,
-              "widgetType": "bar",
-              "encodings": {
-                "x": {
-                  "fieldName": "closing_spread_size",
-                  "scale": {
-                    "type": "categorical"
-                  },
-                  "displayName": "closing spread (pts)"
-                },
-                "y": {
-                  "fieldName": "win_pct",
-                  "scale": {
-                    "type": "quantitative"
-                  },
-                  "displayName": "win %",
-                  "format": {
-                    "type": "number-percent",
-                    "decimalPlaces": {
-                      "type": "exact",
-                      "places": 1
-                    }
-                  }
-                }
-              },
-              "frame": {
-                "showTitle": true,
-                "title": "Win % by spread size",
-                "showDescription": true,
-                "description": "Small samples per bucket; break-even is 52.4%."
-              }
-            }
-          },
-          "position": {
-            "x": 0,
-            "y": 8,
-            "width": 3,
-            "height": 6
-          }
-        },
-        {
-          "widget": {
-            "name": "b_mae",
-            "queries": [
-              {
-                "name": "main_query",
-                "query": {
-                  "datasetName": "ds_mae",
-                  "fields": [
-                    {
-                      "name": "scope",
-                      "expression": "`scope`"
-                    },
-                    {
-                      "name": "error",
-                      "expression": "`error`"
-                    },
-                    {
-                      "name": "predictor",
-                      "expression": "`predictor`"
-                    }
-                  ],
-                  "disaggregated": true
-                }
-              }
-            ],
-            "spec": {
-              "version": 3,
-              "widgetType": "bar",
-              "encodings": {
-                "x": {
-                  "fieldName": "scope",
-                  "scale": {
-                    "type": "categorical"
-                  },
-                  "displayName": "scope"
-                },
-                "y": {
-                  "fieldName": "error",
-                  "scale": {
-                    "type": "quantitative"
-                  },
-                  "displayName": "points",
-                  "format": {
-                    "type": "number-plain",
-                    "decimalPlaces": {
-                      "type": "exact",
-                      "places": 2
-                    }
-                  }
-                },
-                "color": {
-                  "fieldName": "predictor",
-                  "scale": {
-                    "type": "categorical"
-                  },
-                  "displayName": "predictor"
-                }
-              },
-              "frame": {
-                "showTitle": true,
-                "title": "Error vs. the final margin: model vs. closing line",
-                "showDescription": true,
-                "description": "Lower is better. The market's closing line is the bar to beat."
-              }
-            }
-          },
-          "position": {
-            "x": 3,
-            "y": 8,
-            "width": 3,
-            "height": 6
+            "height": 14
           }
         }
       ]
     },
     {
       "name": "models",
-      "displayName": "Model comparison",
+      "displayName": "Model choice",
       "layout": [
         {
           "widget": {
@@ -1397,7 +2138,7 @@
             "multilineTextboxSpec": {
               "lines": [
                 "## Why v1 is the model\n",
-                "Left: v1 against the Torvik baseline on held-out seasons. Right: four inputs tried on top of v1; the bar is the drop in error in points (above zero = better). None was big or steady enough across seasons to keep.\n"
+                "v1 is Torvik's ratings with two fitted weights. In the 2023-26 backtest it landed a hair closer to the line than the plain Torvik baseline, mostly in the last two seasons. Four extra inputs were tried on top; none helped by more than its own uncertainty, so none was kept.\n"
               ]
             }
           },
@@ -1406,6 +2147,48 @@
             "y": 0,
             "width": 6,
             "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "c_pooled",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_pooled",
+                  "fields": [
+                    {
+                      "name": "pooled_label",
+                      "expression": "`pooled_label`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "pooled_label",
+                  "displayName": "Backtest 2023-26 · v1 vs. baseline, distance to close"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Backtest 2023-26 · v1 vs. baseline, distance to close",
+                "showDescription": true,
+                "description": "Points from the closing line, 22,132 games. Lower is better."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 3
           }
         },
         {
@@ -1422,12 +2205,12 @@
                       "expression": "`season`"
                     },
                     {
-                      "name": "mean_abs_distance_to_close",
-                      "expression": "`mean_abs_distance_to_close`"
+                      "name": "v1_minus_baseline",
+                      "expression": "`v1_minus_baseline`"
                     },
                     {
-                      "name": "predictor",
-                      "expression": "`predictor`"
+                      "name": "direction",
+                      "expression": "`direction`"
                     }
                   ],
                   "disaggregated": true
@@ -1441,48 +2224,91 @@
                 "x": {
                   "fieldName": "season",
                   "scale": {
-                    "type": "categorical"
+                    "type": "categorical",
+                    "sort": {
+                      "by": "natural-order"
+                    }
                   },
                   "displayName": "season"
                 },
                 "y": {
-                  "fieldName": "mean_abs_distance_to_close",
+                  "fieldName": "v1_minus_baseline",
                   "scale": {
                     "type": "quantitative"
                   },
-                  "displayName": "points",
+                  "displayName": "points (below zero = v1 closer)",
                   "format": {
                     "type": "number-plain",
                     "decimalPlaces": {
                       "type": "exact",
-                      "places": 2
+                      "places": 3
                     }
                   }
                 },
                 "color": {
-                  "fieldName": "predictor",
+                  "fieldName": "direction",
+                  "displayName": "direction",
                   "scale": {
-                    "type": "categorical"
-                  },
-                  "displayName": "predictor"
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Baseline closer to the line",
+                        "color": "#e34948"
+                      },
+                      {
+                        "value": "Break-even (52.4%)",
+                        "color": "#52514e"
+                      },
+                      {
+                        "value": "Easier than its spreads suggest",
+                        "color": "#2a78d6"
+                      },
+                      {
+                        "value": "Harder than its spreads suggest",
+                        "color": "#e34948"
+                      },
+                      {
+                        "value": "Past seasons (2023-26)",
+                        "color": "#898781"
+                      },
+                      {
+                        "value": "Past seasons, same weeks",
+                        "color": "#898781"
+                      },
+                      {
+                        "value": "This season",
+                        "color": "#2a78d6"
+                      },
+                      {
+                        "value": "This season, live",
+                        "color": "#eb6834"
+                      },
+                      {
+                        "value": "v1 closer to the line",
+                        "color": "#2a78d6"
+                      }
+                    ]
+                  }
                 }
               },
               "frame": {
                 "showTitle": true,
-                "title": "Distance to close by held-out season"
+                "title": "v1 minus baseline, by held-out season",
+                "showDescription": true,
+                "description": "2021 (the COVID season) is scored but not used for training."
               }
             }
           },
           "position": {
             "x": 0,
-            "y": 2,
+            "y": 5,
             "width": 3,
-            "height": 6
+            "height": 7
           }
         },
         {
           "widget": {
-            "name": "b_inputs",
+            "name": "tbl_inputs",
             "queries": [
               {
                 "name": "main_query",
@@ -1494,8 +2320,20 @@
                       "expression": "`input`"
                     },
                     {
-                      "name": "error_reduction",
-                      "expression": "`error_reduction`"
+                      "name": "error_change",
+                      "expression": "`error_change`"
+                    },
+                    {
+                      "name": "uncertainty",
+                      "expression": "`uncertainty`"
+                    },
+                    {
+                      "name": "seasons_better",
+                      "expression": "`seasons_better`"
+                    },
+                    {
+                      "name": "decision",
+                      "expression": "`decision`"
                     }
                   ],
                   "disaggregated": true
@@ -1503,36 +2341,158 @@
               }
             ],
             "spec": {
-              "version": 3,
-              "widgetType": "bar",
+              "version": 1,
+              "widgetType": "table",
               "encodings": {
-                "x": {
-                  "fieldName": "input",
-                  "scale": {
-                    "type": "categorical"
+                "columns": [
+                  {
+                    "fieldName": "input",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100000,
+                    "title": "Input tried on top of v1",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Input tried on top of v1"
                   },
-                  "displayName": "input"
-                },
-                "y": {
-                  "fieldName": "error_reduction",
-                  "scale": {
-                    "type": "quantitative"
+                  {
+                    "fieldName": "error_change",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "float",
+                    "displayAs": "float",
+                    "visible": true,
+                    "order": 100001,
+                    "title": "Error drop (pts)",
+                    "allowSearch": false,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Error drop (pts)"
                   },
-                  "displayName": "points",
-                  "format": {
-                    "type": "number-plain",
-                    "decimalPlaces": {
-                      "type": "exact",
-                      "places": 3
-                    }
+                  {
+                    "fieldName": "uncertainty",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100002,
+                    "title": "Uncertainty (2 SE)",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Uncertainty (2 SE)"
+                  },
+                  {
+                    "fieldName": "seasons_better",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100003,
+                    "title": "Seasons better",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Seasons better"
+                  },
+                  {
+                    "fieldName": "decision",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100004,
+                    "title": "Decision",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Decision"
                   }
-                }
+                ]
               },
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
               "frame": {
                 "showTitle": true,
-                "title": "Error reduction vs. v1 (points)",
+                "title": "Inputs tried",
                 "showDescription": true,
-                "description": "All within about 0.01 points; the 2-SE range covers zero for every input."
+                "description": "Error drop is in points of error vs. the final margin; above zero = helped."
               }
             }
           },
@@ -1541,6 +2501,22 @@
             "y": 2,
             "width": 3,
             "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "t_inputs_read",
+            "multilineTextboxSpec": {
+              "lines": [
+                "Every error drop is smaller than its uncertainty, and none helped in all three test seasons, so v1 stays as simple as it is.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 8,
+            "width": 3,
+            "height": 2
           }
         }
       ]
@@ -1555,7 +2531,7 @@
             "multilineTextboxSpec": {
               "lines": [
                 "## Data health\n",
-                "Do I need to do anything? Anything marked STALE or a failed run means yes. The nightly job also emails on failure.\n"
+                "Anything marked ⚠ means act. The nightly job also emails on failure.\n"
               ]
             }
           },
@@ -1597,7 +2573,7 @@
                 "showTitle": true,
                 "title": "Torvik ratings",
                 "showDescription": true,
-                "description": "STALE after 48 h (the alarm threshold)."
+                "description": "Stale after 48 h (the alarm threshold)."
               }
             }
           },
@@ -1639,7 +2615,7 @@
                 "showTitle": true,
                 "title": "Games and lines",
                 "showDescription": true,
-                "description": "STALE after 48 h (the alarm threshold)."
+                "description": "Stale after 48 h (the alarm threshold)."
               }
             }
           },
@@ -1728,6 +2704,141 @@
             "y": 5,
             "width": 3,
             "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "tbl_missing",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_missing",
+                  "fields": [
+                    {
+                      "name": "game_date",
+                      "expression": "`game_date`"
+                    },
+                    {
+                      "name": "matchup",
+                      "expression": "`matchup`"
+                    },
+                    {
+                      "name": "issue",
+                      "expression": "`issue`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "game_date",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "date",
+                    "displayAs": "date",
+                    "visible": true,
+                    "order": 100000,
+                    "title": "Date",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Date"
+                  },
+                  {
+                    "fieldName": "matchup",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100001,
+                    "title": "Matchup",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Matchup"
+                  },
+                  {
+                    "fieldName": "issue",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100002,
+                    "title": "Issue",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Issue"
+                  }
+                ]
+              },
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "frame": {
+                "showTitle": true,
+                "title": "Final games missing data (last 14 days)",
+                "showDescription": true,
+                "description": "Left out of the record. Usually no closing line was published."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 3,
+            "height": 7
           }
         },
         {
@@ -1921,143 +3032,10 @@
             }
           },
           "position": {
-            "x": 0,
-            "y": 8,
-            "width": 3,
-            "height": 6
-          }
-        },
-        {
-          "widget": {
-            "name": "tbl_missing",
-            "queries": [
-              {
-                "name": "main_query",
-                "query": {
-                  "datasetName": "ds_missing",
-                  "fields": [
-                    {
-                      "name": "game_date",
-                      "expression": "`game_date`"
-                    },
-                    {
-                      "name": "matchup",
-                      "expression": "`matchup`"
-                    },
-                    {
-                      "name": "issue",
-                      "expression": "`issue`"
-                    }
-                  ],
-                  "disaggregated": true
-                }
-              }
-            ],
-            "spec": {
-              "version": 1,
-              "widgetType": "table",
-              "encodings": {
-                "columns": [
-                  {
-                    "fieldName": "game_date",
-                    "booleanValues": [
-                      "false",
-                      "true"
-                    ],
-                    "imageUrlTemplate": "{{ @ }}",
-                    "imageTitleTemplate": "{{ @ }}",
-                    "imageWidth": "",
-                    "imageHeight": "",
-                    "linkUrlTemplate": "{{ @ }}",
-                    "linkTextTemplate": "{{ @ }}",
-                    "linkTitleTemplate": "{{ @ }}",
-                    "linkOpenInNewTab": true,
-                    "type": "date",
-                    "displayAs": "date",
-                    "visible": true,
-                    "order": 100000,
-                    "title": "Date",
-                    "allowSearch": false,
-                    "alignContent": "left",
-                    "allowHTML": false,
-                    "highlightLinks": false,
-                    "useMonospaceFont": false,
-                    "preserveWhitespace": false,
-                    "displayName": "Date"
-                  },
-                  {
-                    "fieldName": "matchup",
-                    "booleanValues": [
-                      "false",
-                      "true"
-                    ],
-                    "imageUrlTemplate": "{{ @ }}",
-                    "imageTitleTemplate": "{{ @ }}",
-                    "imageWidth": "",
-                    "imageHeight": "",
-                    "linkUrlTemplate": "{{ @ }}",
-                    "linkTextTemplate": "{{ @ }}",
-                    "linkTitleTemplate": "{{ @ }}",
-                    "linkOpenInNewTab": true,
-                    "type": "string",
-                    "displayAs": "string",
-                    "visible": true,
-                    "order": 100001,
-                    "title": "Matchup",
-                    "allowSearch": false,
-                    "alignContent": "left",
-                    "allowHTML": false,
-                    "highlightLinks": false,
-                    "useMonospaceFont": false,
-                    "preserveWhitespace": false,
-                    "displayName": "Matchup"
-                  },
-                  {
-                    "fieldName": "issue",
-                    "booleanValues": [
-                      "false",
-                      "true"
-                    ],
-                    "imageUrlTemplate": "{{ @ }}",
-                    "imageTitleTemplate": "{{ @ }}",
-                    "imageWidth": "",
-                    "imageHeight": "",
-                    "linkUrlTemplate": "{{ @ }}",
-                    "linkTextTemplate": "{{ @ }}",
-                    "linkTitleTemplate": "{{ @ }}",
-                    "linkOpenInNewTab": true,
-                    "type": "string",
-                    "displayAs": "string",
-                    "visible": true,
-                    "order": 100002,
-                    "title": "Issue",
-                    "allowSearch": false,
-                    "alignContent": "left",
-                    "allowHTML": false,
-                    "highlightLinks": false,
-                    "useMonospaceFont": false,
-                    "preserveWhitespace": false,
-                    "displayName": "Issue"
-                  }
-                ]
-              },
-              "invisibleColumns": [],
-              "allowHTMLByDefault": false,
-              "itemsPerPage": 25,
-              "paginationSize": "default",
-              "condensed": true,
-              "withRowNumber": false,
-              "frame": {
-                "showTitle": true,
-                "title": "Final games missing data (last 14 days)"
-              }
-            }
-          },
-          "position": {
             "x": 3,
             "y": 8,
             "width": 3,
-            "height": 6
+            "height": 7
           }
         },
         {
@@ -2103,13 +3081,15 @@
               },
               "frame": {
                 "showTitle": true,
-                "title": "Predictions logged per day (last 3 weeks)"
+                "title": "Predictions logged per day (last 3 weeks)",
+                "showDescription": true,
+                "description": "A drop to zero means the nightly job did not run."
               }
             }
           },
           "position": {
             "x": 0,
-            "y": 14,
+            "y": 15,
             "width": 6,
             "height": 4
           }
