@@ -466,6 +466,79 @@
       ]
     },
     {
+      "name": "ds_upcoming",
+      "displayName": "Upcoming games",
+      "queryLines": [
+        "WITH az AS (SELECT to_date(from_utc_timestamp(current_timestamp(), 'America/Phoenix')) AS today),\n",
+        "latest AS (\n",
+        "  SELECT game_id, pred_margin, scored_at FROM (\n",
+        "    SELECT game_id, pred_margin, scored_at,\n",
+        "           row_number() OVER (PARTITION BY game_id ORDER BY scored_at DESC) AS rn\n",
+        "    FROM workspace.shac.gold_prediction_log\n",
+        "    WHERE tip_at > current_timestamp()\n",
+        "  ) WHERE rn = 1\n",
+        "),\n",
+        "pulled AS (SELECT game_id, max(fetched_at) AS line_fetched_at FROM workspace.shac.silver_cbbd_lines GROUP BY 1),\n",
+        "upcoming AS (\n",
+        "  SELECT g.game_id, g.tip_at, g.neutral_site, g.conference_game, g.home_team_id, g.away_team_id,\n",
+        "         l.pred_margin, l.scored_at, g.cbbd_close_home_spread AS market_home_spread, pl.line_fetched_at,\n",
+        "         to_date(from_utc_timestamp(g.tip_at, 'America/Phoenix')) AS az_date\n",
+        "  FROM latest l\n",
+        "  JOIN workspace.shac.gold_game_history g USING (game_id)\n",
+        "  LEFT JOIN pulled pl USING (game_id)\n",
+        "  CROSS JOIN az\n",
+        "  WHERE g.status = 'scheduled' AND to_date(from_utc_timestamp(g.tip_at, 'America/Phoenix')) <= date_add(az.today, 1)\n",
+        ")\n",
+        "SELECT CASE WHEN u.az_date = az.today THEN 'Today' ELSE 'Tomorrow' END AS day,\n",
+        "       date_format(from_utc_timestamp(u.tip_at, 'America/Phoenix'), 'h:mm a') AS tip_az,\n",
+        "       concat(a.name, CASE WHEN u.neutral_site THEN ' vs. ' ELSE ' at ' END, h.name) AS matchup,\n",
+        "       CASE WHEN u.conference_game THEN h.conference ELSE 'Non-conference' END AS conference,\n",
+        "       concat(h.name, ' ', CASE WHEN -u.pred_margin > 0 THEN '+' ELSE '' END, format_number(-u.pred_margin, 1)) AS model_line,\n",
+        "       CASE WHEN u.market_home_spread IS NULL THEN 'Not posted yet'\n",
+        "            ELSE concat(h.name, ' ', CASE WHEN u.market_home_spread > 0 THEN '+' ELSE '' END,\n",
+        "                        format_number(u.market_home_spread, 1)) END AS market_line,\n",
+        "       round(abs(u.pred_margin + u.market_home_spread), 1) AS gap,\n",
+        "       date_format(from_utc_timestamp(u.line_fetched_at, 'America/Phoenix'), 'MMM d, h:mm a') AS line_as_of,\n",
+        "       date_format(from_utc_timestamp(u.scored_at, 'America/Phoenix'), 'MMM d, h:mm a') AS priced_at\n",
+        "FROM upcoming u\n",
+        "CROSS JOIN az\n",
+        "JOIN workspace.shac.ref_teams h ON h.team_id = u.home_team_id\n",
+        "JOIN workspace.shac.ref_teams a ON a.team_id = u.away_team_id\n",
+        "ORDER BY u.tip_at, matchup\n"
+      ]
+    },
+    {
+      "name": "ds_upcoming_meta",
+      "displayName": "Upcoming: freshness",
+      "queryLines": [
+        "WITH az AS (SELECT to_date(from_utc_timestamp(current_timestamp(), 'America/Phoenix')) AS today),\n",
+        "latest AS (\n",
+        "  SELECT game_id, pred_margin, scored_at FROM (\n",
+        "    SELECT game_id, pred_margin, scored_at,\n",
+        "           row_number() OVER (PARTITION BY game_id ORDER BY scored_at DESC) AS rn\n",
+        "    FROM workspace.shac.gold_prediction_log\n",
+        "    WHERE tip_at > current_timestamp()\n",
+        "  ) WHERE rn = 1\n",
+        "),\n",
+        "pulled AS (SELECT game_id, max(fetched_at) AS line_fetched_at FROM workspace.shac.silver_cbbd_lines GROUP BY 1),\n",
+        "upcoming AS (\n",
+        "  SELECT g.game_id, g.tip_at, g.neutral_site, g.conference_game, g.home_team_id, g.away_team_id,\n",
+        "         l.pred_margin, l.scored_at, g.cbbd_close_home_spread AS market_home_spread, pl.line_fetched_at,\n",
+        "         to_date(from_utc_timestamp(g.tip_at, 'America/Phoenix')) AS az_date\n",
+        "  FROM latest l\n",
+        "  JOIN workspace.shac.gold_game_history g USING (game_id)\n",
+        "  LEFT JOIN pulled pl USING (game_id)\n",
+        "  CROSS JOIN az\n",
+        "  WHERE g.status = 'scheduled' AND to_date(from_utc_timestamp(g.tip_at, 'America/Phoenix')) <= date_add(az.today, 1)\n",
+        ")\n",
+        "SELECT count(*) AS games_left,\n",
+        "       count(market_home_spread) AS with_line,\n",
+        "       coalesce(date_format(from_utc_timestamp(max(line_fetched_at), 'America/Phoenix'), 'MMM d, h:mm a'), 'None yet') AS lines_as_of,\n",
+        "       coalesce(date_format(from_utc_timestamp(max(scored_at), 'America/Phoenix'), 'MMM d, h:mm a'), 'None yet') AS priced_as_of\n",
+        "FROM upcoming\n"
+      ]
+    },
+    {
       "name": "ds_status",
       "displayName": "Pipeline status",
       "queryLines": [
@@ -1198,6 +1271,559 @@
             "y": 16,
             "width": 6,
             "height": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "upcoming",
+      "displayName": "Upcoming",
+      "layout": [
+        {
+          "widget": {
+            "name": "t_upcoming",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Upcoming games\n",
+                "The model's number for today's and tomorrow's games before tip, in Arizona time. **Updated once a day:** market lines come from one morning data pull and the model re-prices when new data arrives, so lines often move before tip. A gap isn't a signal: the backtest found no edge, and the biggest gaps come in lopsided games, where the model is weakest. Research, not betting advice.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "c_up_games",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_upcoming_meta",
+                  "fields": [
+                    {
+                      "name": "games_left",
+                      "expression": "`games_left`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "games_left",
+                  "displayName": "Games left today and tomorrow"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Games left today and tomorrow"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "c_up_lines",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_upcoming_meta",
+                  "fields": [
+                    {
+                      "name": "lines_as_of",
+                      "expression": "`lines_as_of`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "lines_as_of",
+                  "displayName": "Market lines as of"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Market lines as of",
+                "showDescription": true,
+                "description": "The one daily pull. Games without a line yet show 'Not posted yet'."
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "c_up_priced",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_upcoming_meta",
+                  "fields": [
+                    {
+                      "name": "priced_as_of",
+                      "expression": "`priced_as_of`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "priced_as_of",
+                  "displayName": "Model last priced"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Model last priced"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "f_up_day",
+            "queries": [
+              {
+                "name": "q_f_up_day",
+                "query": {
+                  "datasetName": "ds_upcoming",
+                  "fields": [
+                    {
+                      "name": "day",
+                      "expression": "`day`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "day",
+                    "displayName": "Day",
+                    "queryName": "q_f_up_day"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Day"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "f_up_conf",
+            "queries": [
+              {
+                "name": "q_f_up_conf",
+                "query": {
+                  "datasetName": "ds_upcoming",
+                  "fields": [
+                    {
+                      "name": "conference",
+                      "expression": "`conference`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "conference",
+                    "displayName": "Conference",
+                    "queryName": "q_f_up_conf"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Conference"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 5,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "tbl_upcoming",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_upcoming",
+                  "fields": [
+                    {
+                      "name": "day",
+                      "expression": "`day`"
+                    },
+                    {
+                      "name": "tip_az",
+                      "expression": "`tip_az`"
+                    },
+                    {
+                      "name": "matchup",
+                      "expression": "`matchup`"
+                    },
+                    {
+                      "name": "conference",
+                      "expression": "`conference`"
+                    },
+                    {
+                      "name": "model_line",
+                      "expression": "`model_line`"
+                    },
+                    {
+                      "name": "market_line",
+                      "expression": "`market_line`"
+                    },
+                    {
+                      "name": "gap",
+                      "expression": "`gap`"
+                    },
+                    {
+                      "name": "line_as_of",
+                      "expression": "`line_as_of`"
+                    },
+                    {
+                      "name": "priced_at",
+                      "expression": "`priced_at`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "day",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100000,
+                    "title": "Day",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Day"
+                  },
+                  {
+                    "fieldName": "tip_az",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100001,
+                    "title": "Tip (AZ)",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Tip (AZ)"
+                  },
+                  {
+                    "fieldName": "matchup",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100002,
+                    "title": "Matchup",
+                    "allowSearch": true,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Matchup"
+                  },
+                  {
+                    "fieldName": "conference",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100003,
+                    "title": "Conference",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Conference"
+                  },
+                  {
+                    "fieldName": "model_line",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100004,
+                    "title": "Model line",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Model line"
+                  },
+                  {
+                    "fieldName": "market_line",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100005,
+                    "title": "Market line",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Market line"
+                  },
+                  {
+                    "fieldName": "gap",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "float",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100006,
+                    "title": "Gap (pts)",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Gap (pts)",
+                    "numberFormat": "0.0"
+                  },
+                  {
+                    "fieldName": "line_as_of",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100007,
+                    "title": "Line as of",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Line as of"
+                  },
+                  {
+                    "fieldName": "priced_at",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100008,
+                    "title": "Model priced",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false,
+                    "displayName": "Model priced"
+                  }
+                ]
+              },
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "frame": {
+                "showTitle": true,
+                "title": "Today and tomorrow",
+                "showDescription": true,
+                "description": "Sorted by tip time. Gap = points between the model's line and the market's."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 7,
+            "width": 6,
+            "height": 12
           }
         }
       ]
