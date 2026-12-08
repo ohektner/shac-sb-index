@@ -2,7 +2,7 @@
   "name": "Shac SB Index",
   "subtitle": "a college basketball forecasting model",
   "season": "2026-27",
-  "generated_at": "2026-12-07T02:51:18Z",
+  "generated_at": "2026-12-08T07:16:41Z",
   "break_even_win_pct": 0.524,
   "model": {
     "name": "v1 (champion)",
@@ -13,26 +13,26 @@
   },
   "scopes": {
     "live": {
-      "games": 603,
-      "updated_through": "2026-12-05",
-      "mean_abs_distance_to_close": 2.1907,
-      "wins": 320,
-      "losses": 283,
+      "games": 637,
+      "updated_through": "2026-12-06",
+      "mean_abs_distance_to_close": 2.1983,
+      "wins": 331,
+      "losses": 306,
       "pushes": 0,
-      "win_pct": 0.5307,
-      "mae_model": 9.4137,
-      "mae_close": 9.16
+      "win_pct": 0.5196,
+      "mae_model": 9.4933,
+      "mae_close": 9.1876
     },
     "season": {
-      "games": 1563,
-      "updated_through": "2026-12-05",
-      "mean_abs_distance_to_close": 2.6426,
-      "wins": 802,
-      "losses": 761,
+      "games": 1597,
+      "updated_through": "2026-12-06",
+      "mean_abs_distance_to_close": 2.636,
+      "wins": 813,
+      "losses": 784,
       "pushes": 0,
-      "win_pct": 0.5131,
-      "mae_model": 9.736,
-      "mae_close": 9.3535
+      "win_pct": 0.5091,
+      "mae_model": 9.7609,
+      "mae_close": 9.3604
     }
   },
   "weekly": {
@@ -47,11 +47,11 @@
       },
       {
         "week_start": "2026-11-30",
-        "games": 603,
-        "wins": 320,
-        "losses": 283,
-        "win_pct": 0.5307,
-        "mean_abs_distance_to_close": 2.1907
+        "games": 637,
+        "wins": 331,
+        "losses": 306,
+        "win_pct": 0.5196,
+        "mean_abs_distance_to_close": 2.1983
       }
     ],
     "season": [
@@ -97,11 +97,11 @@
       },
       {
         "week_start": "2026-11-30",
-        "games": 1563,
-        "wins": 802,
-        "losses": 761,
-        "win_pct": 0.5131,
-        "mean_abs_distance_to_close": 2.6426
+        "games": 1597,
+        "wins": 813,
+        "losses": 784,
+        "win_pct": 0.5091,
+        "mean_abs_distance_to_close": 2.636
       }
     ]
   },
