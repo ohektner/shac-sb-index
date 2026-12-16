@@ -2,7 +2,7 @@
   "name": "Shac SB Index",
   "subtitle": "a college basketball forecasting model",
   "season": "2026-27",
-  "generated_at": "2026-12-11T11:07:14Z",
+  "generated_at": "2026-12-16T17:34:08Z",
   "break_even_win_pct": 0.524,
   "model": {
     "name": "v1 (champion)",
@@ -13,26 +13,26 @@
   },
   "scopes": {
     "live": {
-      "games": 744,
-      "updated_through": "2026-12-10",
-      "mean_abs_distance_to_close": 2.2384,
-      "wins": 384,
-      "losses": 360,
+      "games": 925,
+      "updated_through": "2026-12-15",
+      "mean_abs_distance_to_close": 2.2812,
+      "wins": 469,
+      "losses": 456,
       "pushes": 0,
-      "win_pct": 0.5161,
-      "mae_model": 9.4024,
-      "mae_close": 9.0847
+      "win_pct": 0.507,
+      "mae_model": 9.3635,
+      "mae_close": 8.9995
     },
     "season": {
-      "games": 1704,
-      "updated_through": "2026-12-10",
-      "mean_abs_distance_to_close": 2.626,
-      "wins": 866,
-      "losses": 838,
+      "games": 1885,
+      "updated_through": "2026-12-15",
+      "mean_abs_distance_to_close": 2.6101,
+      "wins": 952,
+      "losses": 933,
       "pushes": 0,
-      "win_pct": 0.5082,
-      "mae_model": 9.7044,
-      "mae_close": 9.3046
+      "win_pct": 0.505,
+      "mae_model": 9.6577,
+      "mae_close": 9.2416
     }
   },
   "weekly": {
@@ -55,11 +55,19 @@
       },
       {
         "week_start": "2026-12-07",
-        "games": 744,
-        "wins": 384,
-        "losses": 360,
-        "win_pct": 0.5161,
-        "mean_abs_distance_to_close": 2.2384
+        "games": 880,
+        "wins": 452,
+        "losses": 428,
+        "win_pct": 0.5136,
+        "mean_abs_distance_to_close": 2.2386
+      },
+      {
+        "week_start": "2026-12-14",
+        "games": 925,
+        "wins": 469,
+        "losses": 456,
+        "win_pct": 0.507,
+        "mean_abs_distance_to_close": 2.2812
       }
     ],
     "season": [
@@ -113,11 +121,19 @@
       },
       {
         "week_start": "2026-12-07",
-        "games": 1704,
-        "wins": 866,
-        "losses": 838,
-        "win_pct": 0.5082,
-        "mean_abs_distance_to_close": 2.626
+        "games": 1840,
+        "wins": 934,
+        "losses": 906,
+        "win_pct": 0.5076,
+        "mean_abs_distance_to_close": 2.5967
+      },
+      {
+        "week_start": "2026-12-14",
+        "games": 1885,
+        "wins": 952,
+        "losses": 933,
+        "win_pct": 0.505,
+        "mean_abs_distance_to_close": 2.6101
       }
     ]
   },
