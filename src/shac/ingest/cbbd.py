@@ -453,12 +453,16 @@ class Ingestor:
         for window in live_blocks[-MAX_LIVE_PLAYER_BLOCKS:]:
             self.fetch_window("games/players", window, split=True, fresh_after=today)
 
-    def backfill(self, seasons: list[int]) -> None:
-        """Fetch teams and every window of every season, newest season first."""
+    def backfill(self, seasons: list[int], endpoints: list[str] | None = None) -> None:
+        """Fetch teams and every window of every season, newest season first.
+
+        With `endpoints`, fetch only those (and skip `teams`).
+        """
         for season in sorted(seasons, reverse=True):
             self.out(f"== season {season} ==")
-            self.run_call("teams", {"season": season})
-            for endpoint in (*MONTHLY_ENDPOINTS, "games/players"):
+            if endpoints is None:
+                self.run_call("teams", {"season": season})
+            for endpoint in endpoints or (*MONTHLY_ENDPOINTS, "games/players"):
                 for window in windows_for(endpoint, season):
                     self.fetch_window(endpoint, window, split=True)
 
@@ -493,6 +497,11 @@ def main(
     parser.add_argument("--data-dir", required=True, type=Path)
     parser.add_argument("--mode", required=True, choices=["discover", "backfill", "current"])
     parser.add_argument("--seasons", default=DEFAULT_SEASONS)
+    parser.add_argument(
+        "--endpoints",
+        default="",
+        help="backfill only: comma-separated, e.g. games/players (default: all)",
+    )
     parser.add_argument("--max-calls", type=int, default=None)
     parser.add_argument("--monthly-budget", type=int, default=DEFAULT_MONTHLY_BUDGET)
     args = parser.parse_args(argv)
@@ -525,7 +534,8 @@ def main(
             # --seasons is ignored here: the season comes from today's date.
             ingestor.current(current_season(clock()))
         else:
-            ingestor.backfill(parse_seasons(args.seasons))
+            chosen = [e.strip() for e in args.endpoints.split(",") if e.strip()]
+            ingestor.backfill(parse_seasons(args.seasons), chosen or None)
     except StopRun as stop:
         print(str(stop))
     except FatalApiError as err:

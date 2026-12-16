@@ -30,6 +30,10 @@ on:
         description: "Seasons by ending year, like 2019-2026 (backfill only)"
         type: string
         default: "2019-2026"
+      endpoints:
+        description: "Backfill only these, like games/players (empty = all)"
+        type: string
+        default: ""
       max_calls:
         description: "Most API calls this run may make"
         type: string
@@ -78,12 +82,14 @@ jobs:
           MODE: ${{ inputs.mode || 'current' }}
           SEASONS: ${{ inputs.seasons || '2019-2026' }}
           MAX_CALLS: ${{ inputs.max_calls || '30' }}
+          ENDPOINTS: ${{ inputs.endpoints || '' }}
         run: >
           uv run --no-sync python -m shac.ingest.cbbd
           --data-dir data-repo
           --mode "$MODE"
           --seasons "$SEASONS"
           --max-calls "$MAX_CALLS"
+          --endpoints "$ENDPOINTS"
 
       # Always runs, so files fetched before a failure are still saved (the manifest
       # is what stops us paying for the same call twice).
