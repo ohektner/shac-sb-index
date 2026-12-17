@@ -30,6 +30,15 @@ resources:
               - ${var.catalog}
               - ${resources.schemas.shac.name}
           environment_key: ml
+        - task_key: leans
+          depends_on:
+            - task_key: score
+          spark_python_task:
+            python_file: ../src/leans.py
+            parameters:
+              - ${var.catalog}
+              - ${resources.schemas.shac.name}
+          environment_key: ml
         - task_key: season
           depends_on:
             - task_key: score

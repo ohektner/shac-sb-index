@@ -2,9 +2,13 @@
 
 Where the project stands right now. Update this at the end of every working session. For what was decided and why, see [DECISIONS.md](DECISIONS.md); for the plan, see [PLAN.md](PLAN.md).
 
-**Last updated:** 2026-11-23
+**Last updated:** 2026-12-17
 
 ## Current focus
+
+**2026-12-17.** Databricks compute stopped 2026-12-11 to 12-16 (no banner; the warehouse refused to start, the nightly trigger stopped evaluating, the watchdog was silent). It came back after Owen logged in to the workspace; the nightly job and `season-export` were run and caught up. Likely cause: Free Edition pauses compute when nobody logs in (unconfirmed). If it recurs, log in first. Roster continuity (`docs/CONTINUITY.md`) was run once on 2026-12-16 as written and failed (error 8.917 vs 8.913, -2.3 standard errors, worse in 2019, flat in 2020 and 2022), so the model stays at two inputs; 2017-18 box scores were pulled for it (PR #99, `--endpoints` option). New: daily leans (`docs/LEANS.md`), private, built 2026-12-17.
+
+Earlier:
 
 **Databricks phase, D3 (nightly): built 2026-11-23 on Free Edition (moved off a trial workspace the same day), plus a watchdog; 7-night count from 2026-11-24.** D0, D1 and D2 closed 2026-11-23 (D2 signed off by Owen, #85). (`docs/DATABRICKS.md`, approved 2026-11-23). Task 1.10 (ledger), G2 and G3 are on hold.
 
