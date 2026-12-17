@@ -6,7 +6,7 @@ Where the project stands right now. Update this at the end of every working sess
 
 ## Current focus
 
-**2026-12-17.** Databricks compute stopped 2026-12-11 to 12-16 (no banner; the warehouse refused to start, the nightly trigger stopped evaluating, the watchdog was silent). It came back after Owen logged in to the workspace; the nightly job and `season-export` were run and caught up. Likely cause: Free Edition pauses compute when nobody logs in (unconfirmed). If it recurs, log in first. Roster continuity (`docs/CONTINUITY.md`) was run once on 2026-12-16 as written and failed (error 8.917 vs 8.913, -2.3 standard errors, worse in 2019, flat in 2020 and 2022), so the model stays at two inputs; 2017-18 box scores were pulled for it (PR #99, `--endpoints` option). New: daily leans (`docs/LEANS.md`), private, built 2026-12-17.
+**2026-12-17.** Databricks compute stopped 2026-12-11 to 12-16 (no banner; the warehouse refused to start, the nightly trigger stopped evaluating, the watchdog was silent). It came back after Owen logged in to the workspace; the nightly job and `season-export` were run and caught up. Likely cause: Free Edition pauses compute when nobody logs in (unconfirmed). If it recurs, log in first. Roster continuity (`docs/CONTINUITY.md`) was run once on 2026-12-16 as written and failed (error 8.917 vs 8.913, -2.3 standard errors, worse in 2019, flat in 2020 and 2022), so the model stays at two inputs; 2017-18 box scores were pulled for it (PR #99, `--endpoints` option). New: daily leans (`docs/LEANS.md`), private, built 2026-12-17 (gap relative to spread size, revised the same day).
 
 Earlier:
 

@@ -5,18 +5,24 @@ graded afterward. Owen asked for it on 2026-12-17: he wants the few games with a
 the whole slate. It is not a recommendation, and no money is involved. The model's published
 result is unchanged: it does not beat the market.
 
-## The rule (fixed 2026-12-17, from the size of past gaps only; no results were looked at)
+## The rule (revised 2026-12-17, still before any lean had a result; set from the size of past gaps only)
 
 - **Gap** = `abs(pred_margin + home_spread)`, in points. `pred_margin` is the model's home
   margin; `home_spread` is the line (negative = home favored).
-- **Lean:** gap from 4.0 to under 6.0. **Pick:** gap 6.0 or more. On winter days in the last
-  four seasons that is about 6 games a day at 4 or more, and about 1 at 6 or more, out of 50-plus.
+- **Relative gap** = gap / `max(abs(home_spread), 10)`. The model's numbers run less extreme than
+  the line on blowouts, so a flat 4 points picked mostly 25- to 43-point underdogs. Under a
+  spread of 20, the gap is about 1.5 points whatever the spread; it grows only on blowouts. So
+  a normal game needs about a 3.5-point gap, and a 40-point spread needs about 14.
+- **Lean:** relative gap from 0.35 to under 0.55. **Pick:** 0.55 or more. In 2026 that is about 6
+  Leans and 1 Pick a day out of 50-plus games, with a middle game spread of 4.5 points.
 - **Side:** home if `pred_margin + home_spread > 0`, else away.
 - **Which games:** not yet tipped, tipping today or tomorrow (Arizona time), with a clean line
   (the checks in DECISIONS 2026-11-22 already empty bad lines).
 - **Locked once:** the first night a game reaches a tier it is logged with the line it was
   priced against, in `gold_lean_log` (append-only; a game gets one row). If the gap later
-  shrinks or flips, the row stays.
+  shrinks or flips, the row stays. Four rows logged the same morning under the first rule (a
+  flat 4 points) stay in the log; `gold_lean_results` and the brief leave out rows that do not
+  meet the current rule.
 - **Graded** at the locked line, in `gold_lean_results`: win, loss or push. The same games are
   also graded as always-home and always-favorite at that line, and the lean's points against
   the final line (CLV) are kept.

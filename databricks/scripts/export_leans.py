@@ -26,14 +26,14 @@ BREAK_EVEN = 0.524
 NOTE = "Model leans, not recommendations. Research only; no money is involved."
 
 SQL = f"""
-SELECT l.game_id, l.tip_at, l.tier, l.side, l.pred_margin, l.line_home_spread, l.edge,
-       l.line_fetched_at, l.scored_at, h.name AS home_name, a.name AS away_name,
+SELECT r.game_id, r.tip_at, r.tier, r.side, r.pred_margin, r.line_home_spread, r.edge,
+       r.gap_rel, l.line_fetched_at, l.scored_at, h.name AS home_name, a.name AS away_name,
        r.home_margin, r.lean_result, r.home_result, r.favorite_result, r.clv
-FROM {NS}.gold_lean_log l
-LEFT JOIN {NS}.gold_lean_results r USING (game_id)
+FROM {NS}.gold_lean_results r
+JOIN {NS}.gold_lean_log l USING (game_id)
 JOIN {NS}.ref_teams h ON h.team_id = l.home_team_id
 JOIN {NS}.ref_teams a ON a.team_id = l.away_team_id
-ORDER BY l.tip_at, l.game_id
+ORDER BY r.tip_at, r.game_id
 """
 
 
@@ -69,7 +69,7 @@ def describe(row: dict) -> str:
     text = (
         f"- {clock(tip)} {row['tier']}: **{team} {signed(team_line)}** "
         f"({away} at {home}). Model has {team} {signed(team_model)}, "
-        f"gap {abs(float(row['edge'])):.1f}."
+        f"gap {abs(float(row['edge'])):.1f} points."
     )
     if row["lean_result"]:
         margin = float(row["home_margin"])
@@ -98,14 +98,15 @@ def brief(rows: list[dict], now: datetime) -> str:
         "",
         f"Updated {day_name(now.astimezone(ARIZONA))}, {clock(now.astimezone(ARIZONA))} "
         f"Arizona time. {NOTE}",
-        "Lean = model and line differ by 4 to 6 points. Pick = 6 or more. Each game is "
-        "logged once, the first night it reaches a tier, and graded against that line.",
+        "The gap is how far the model is from the line, scaled to the size of the spread. "
+        "Lean = a clear gap, Pick = a big one. Each game is logged once, the first night it "
+        "reaches a tier, and graded against that line.",
         "",
     ]
     for label, day in (("Today", today), ("Tomorrow", today + timedelta(days=1))):
         todays = by_day.get(day, [])
         lines.append(f"## {label} ({day_name(day)})")
-        lines += [describe(r) for r in todays] or ["- No game has reached a 4-point gap yet."]
+        lines += [describe(r) for r in todays] or ["- No game has a big enough gap yet."]
         lines.append("")
     yesterday = by_day.get(today - timedelta(days=1), [])
     lines.append(f"## Yesterday ({day_name(today - timedelta(days=1))})")
@@ -114,8 +115,8 @@ def brief(rows: list[dict], now: datetime) -> str:
     lines += ["| Set | Record |", "| --- | --- |"]
     for name, subset in (
         ("All leans", rows),
-        ("Picks (6+)", [r for r in rows if r["tier"] == "Pick"]),
-        ("Leans (4 to 6)", [r for r in rows if r["tier"] == "Lean"]),
+        ("Picks", [r for r in rows if r["tier"] == "Pick"]),
+        ("Leans", [r for r in rows if r["tier"] == "Lean"]),
     ):
         lines.append(f"| {name} | {record(subset, 'lean_result')} |")
     lines.append(f"| Always home, same games | {record(rows, 'home_result')} |")
