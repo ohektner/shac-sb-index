@@ -2,7 +2,7 @@
   "name": "Shac SB Index",
   "subtitle": "a college basketball forecasting model",
   "season": "2026-27",
-  "generated_at": "2026-12-22T02:51:24Z",
+  "generated_at": "2026-12-23T01:42:24Z",
   "break_even_win_pct": 0.524,
   "model": {
     "name": "v1 (champion)",
@@ -13,26 +13,26 @@
   },
   "scopes": {
     "live": {
-      "games": 1133,
+      "games": 1180,
       "updated_through": "2026-12-21",
-      "mean_abs_distance_to_close": 2.2672,
-      "wins": 575,
-      "losses": 558,
+      "mean_abs_distance_to_close": 2.27,
+      "wins": 598,
+      "losses": 582,
       "pushes": 0,
-      "win_pct": 0.5075,
-      "mae_model": 9.6118,
-      "mae_close": 9.312
+      "win_pct": 0.5068,
+      "mae_model": 9.6043,
+      "mae_close": 9.2975
     },
     "season": {
-      "games": 2093,
+      "games": 2140,
       "updated_through": "2026-12-21",
-      "mean_abs_distance_to_close": 2.5697,
-      "wins": 1058,
-      "losses": 1035,
+      "mean_abs_distance_to_close": 2.5646,
+      "wins": 1081,
+      "losses": 1059,
       "pushes": 0,
-      "win_pct": 0.5055,
-      "mae_model": 9.7599,
-      "mae_close": 9.3868
+      "win_pct": 0.5051,
+      "mae_model": 9.7525,
+      "mae_close": 9.3771
     }
   },
   "weekly": {
@@ -71,11 +71,11 @@
       },
       {
         "week_start": "2026-12-21",
-        "games": 1133,
-        "wins": 575,
-        "losses": 558,
-        "win_pct": 0.5075,
-        "mean_abs_distance_to_close": 2.2672
+        "games": 1180,
+        "wins": 598,
+        "losses": 582,
+        "win_pct": 0.5068,
+        "mean_abs_distance_to_close": 2.27
       }
     ],
     "season": [
@@ -145,11 +145,11 @@
       },
       {
         "week_start": "2026-12-21",
-        "games": 2093,
-        "wins": 1058,
-        "losses": 1035,
-        "win_pct": 0.5055,
-        "mean_abs_distance_to_close": 2.5697
+        "games": 2140,
+        "wins": 1081,
+        "losses": 1059,
+        "win_pct": 0.5051,
+        "mean_abs_distance_to_close": 2.5646
       }
     ]
   },
