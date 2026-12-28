@@ -1,0 +1,91 @@
+# What this does, in plain language:
+# Databricks Free Edition stops running compute after a few days with no one logged in to
+# the workspace, and then season-export and leans-export fail. When either export fails,
+# this checks whether compute is paused. If it is, it opens one GitHub issue that tags
+# Owen (so GitHub emails him) with the login link. While that issue is open, it checks
+# again every 3 hours; once compute answers again (Owen logged in), it runs the nightly
+# Databricks job, reruns both exports and closes the issue. No one else needs to step in.
+# Plan: docs/DATABRICKS.md, "Compute pauses".
+name: compute-alert
+
+on:
+  workflow_run:
+    workflows: [season-export, leans-export]
+    types: [completed]
+  schedule:
+    - cron: "15 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  actions: write
+
+concurrency:
+  group: compute-alert
+  cancel-in-progress: false
+
+env:
+  LABEL: compute-paused
+  WORKSPACE_URL: https://dbc-652aac3d-4f43.cloud.databricks.com
+
+jobs:
+  check:
+    # From an export, only act on failures.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Is an alert already open?
+        id: open
+        run: |
+          n=$(gh issue list --label "$LABEL" --state open --json number --jq '.[0].number // empty')
+          echo "issue=$n" >> "$GITHUB_OUTPUT"
+          # The 3-hourly check only matters while an alert is open.
+          if [ "${{ github.event_name }}" = "schedule" ] && [ -z "$n" ]; then
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+            echo "No open alert; nothing to check."
+          fi
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        if: steps.open.outputs.skip != '1'
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: databricks/setup-cli@12452ad4003a2dd61d5a7cee30bc068f750a2e00 # v1.27.0
+        if: steps.open.outputs.skip != '1'
+      - name: Check compute
+        id: probe
+        if: steps.open.outputs.skip != '1'
+        run: |
+          set +e
+          python3 databricks/scripts/compute_check.py
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+      - name: Paused, open the alert
+        if: steps.probe.outputs.code == '3' && steps.open.outputs.issue == ''
+        run: |
+          gh label create "$LABEL" --color d93f0b --description "Databricks compute paused" 2>/dev/null || true
+          gh issue create --label "$LABEL" \
+            --title "Databricks compute paused: log in to the workspace" \
+            --body "@ohektner Databricks Free Edition has stopped running compute, so the season page and the daily leans aren't updating.
+
+          **Fix:** log in at $WORKSPACE_URL (just open it signed in; nothing else to click).
+
+          Within 3 hours of that, this workflow sees compute is back, runs the nightly job, reruns season-export and leans-export, and closes this issue by itself.
+
+          Found by: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+      - name: Back, catch up and close the alert
+        if: steps.probe.outputs.code == '0' && steps.open.outputs.issue != ''
+        run: |
+          job=$(databricks jobs list --name "shac nightly" --output json | python3 -c "import sys,json; j=json.load(sys.stdin); print(j[0]['job_id'] if j else '')")
+          nightly="not found"
+          if [ -n "$job" ]; then
+            if databricks jobs run-now "$job" --timeout 45m > /dev/null; then nightly="succeeded"; else nightly="failed (check the job in Databricks)"; fi
+          fi
+          gh workflow run season-export.yml --ref main
+          gh workflow run leans-export.yml --ref main
+          gh issue close "${{ steps.open.outputs.issue }}" --comment "Compute is back. Nightly job: $nightly. Reran season-export and leans-export. Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

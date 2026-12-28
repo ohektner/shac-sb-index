@@ -67,3 +67,18 @@ The workspace is Databricks Free Edition, moved on 2026-11-23. The first signup 
 ## Upload rule (Owen, 2026-11-23)
 
 Raw Torvik and CBBD files go to the landing volume as-is, so the point-in-time join (ratings published before tip) and the line checks run inside the pipeline. Odds API data stays out (scope). Only derived numbers are ever public. The Free Edition training clause and Torvik's robots.txt stance on AI bots were weighed: the ratings are already public, they stay in a private workspace, and nothing is republished.
+
+## Compute pauses (added 2026-12-28)
+
+Free Edition stopped serving compute three times (12-11, 12-21, 12-25), each about 3-4
+days after Owen's last login to the workspace UI, and came back each time he logged in.
+Databricks doesn't document this; API calls from GitHub don't count as activity. While
+paused, the warehouse refuses queries ("could not be processed by the warehouse" /
+"Cannot create the resource") and the nightly and watchdog jobs simply don't start, so
+the watchdog can't raise the alarm itself.
+
+The `compute-alert` workflow covers it: when season-export or leans-export fails, it runs
+`databricks/scripts/compute_check.py` (`SELECT 1`). If compute is paused it opens one
+issue labeled `compute-paused` that tags Owen, so GitHub emails him the login link. While
+that issue is open it re-checks every 3 hours; once compute answers, it runs the nightly
+job, reruns both exports and closes the issue. Logging in every 2-3 days avoids the pause.
