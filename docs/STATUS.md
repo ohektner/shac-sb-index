@@ -2,9 +2,11 @@
 
 Where the project stands right now. Update this at the end of every working session. For what was decided and why, see [DECISIONS.md](DECISIONS.md); for the plan, see [PLAN.md](PLAN.md).
 
-**Last updated:** 2026-12-17
+**Last updated:** 2026-12-28
 
 ## Current focus
+
+**2026-12-28.** The compute pause came back twice more (12-21, then 12-25 to 12-28), each about 3-4 days after Owen's last workspace login, so the login link now looks real (still undocumented by Databricks). New `compute-alert` workflow (PR #102): when `season-export` or `leans-export` fails it checks compute; if paused it opens one `compute-paused` issue tagging Owen (GitHub emails him the login link), re-checks every 3 hours, and once compute is back runs `shac nightly`, reruns both exports and closes the issue. Recovery path tested live 2026-12-28 (#103); the paused path waits for the next real pause. Only manual step left: Owen logs in (every 2-3 days avoids the pause). Details: `docs/DATABRICKS.md`, "Compute pauses".
 
 **2026-12-17.** Databricks compute stopped 2026-12-11 to 12-16 (no banner; the warehouse refused to start, the nightly trigger stopped evaluating, the watchdog was silent). It came back after Owen logged in to the workspace; the nightly job and `season-export` were run and caught up. Likely cause: Free Edition pauses compute when nobody logs in (unconfirmed). If it recurs, log in first. Roster continuity (`docs/CONTINUITY.md`) was run once on 2026-12-16 as written and failed (error 8.917 vs 8.913, -2.3 standard errors, worse in 2019, flat in 2020 and 2022), so the model stays at two inputs; 2017-18 box scores were pulled for it (PR #99, `--endpoints` option). New: daily leans (`docs/LEANS.md`), private, built 2026-12-17 (gap relative to spread size, revised the same day).
 
@@ -49,7 +51,9 @@ What it found:
 | Databricks upload (Torvik) | Owen's PC, inside the Torvik task | After each Torvik pull | `torvik-task.log` ("databricks sync") |
 | Nightly job `shac nightly` | Databricks (file-arrival trigger) | When new raw files land | Databricks Jobs; failures email Owen |
 | `site/season.json` export | GitHub Actions (`season-export`) | 21:40 and 03:40 UTC | `site/season.json` on main |
-| Watchdog `shac watchdog` | Databricks (own schedule) | 03:00 UTC (8 PM Phoenix) | Emails Owen if no nightly success in 30 h or data is older than 48 h |
+| Watchdog `shac watchdog` | Databricks (own schedule) | 03:00 UTC (8 PM Phoenix) | Emails Owen if no nightly success in 30 h or data is older than 48 h. Can't run while compute is paused |
+| Daily leans brief | GitHub Actions (`leans-export`) | 14:30 UTC (7:30 AM Phoenix) | `leans/latest.md` in the private data repo |
+| Compute-pause alert | GitHub Actions (`compute-alert`) | After a failed export; every 3 h while an alert is open | Open issues labeled `compute-paused` |
 
 ## Done
 
