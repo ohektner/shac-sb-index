@@ -1,7 +1,8 @@
 # What this does, in plain language:
 # Reads the daily leans from Databricks and saves a short brief (leans/latest.md, plus a
 # JSON copy and the full log) into the PRIVATE data repo, because the lines in it are CBBD's
-# and can't be republished. Owen's phone agent reads latest.md each morning.
+# and can't be republished. Then it emails latest.md to Owen's own Gmail, where his phone
+# agent (a Claude Duet routine) reads it at noon. The email is skipped until its secrets exist.
 # Runs once a day, after the nightly Databricks job; run it by hand any time. Plan: docs/LEANS.md.
 name: leans-export
 
@@ -61,3 +62,9 @@ jobs:
           done
           echo "Push failed after 5 tries."
           exit 1
+      - name: Email the brief to Owen
+        # Plain text, from Owen's Gmail to itself. Never prints the brief (public logs).
+        env:
+          MAIL_USER: ${{ secrets.SHAC_MAIL_USER }}
+          MAIL_APP_PASSWORD: ${{ secrets.SHAC_MAIL_APP_PASSWORD }}
+        run: python3 databricks/scripts/email_leans.py data-repo/leans/latest.md

@@ -34,7 +34,12 @@ result is unchanged: it does not beat the market.
    `databricks/scripts/export_leans.py` and saves `leans/latest.md`, `latest.json` and `log.csv`
    into the PRIVATE data repo (`shac-sb-index-data`). The lines are CBBD's, so nothing from this
    ever goes in the public repo or the public site.
-3. A phone agent (Claude Duet) reads `leans/latest.md` each morning.
+3. The same workflow then emails `latest.md`, as plain text, from Owen's Gmail to itself with
+   the subject `Shac leans YYYY-MM-DD` (Arizona date), using `databricks/scripts/email_leans.py`
+   and the repo secrets `SHAC_MAIL_USER` (the Gmail address) and `SHAC_MAIL_APP_PASSWORD` (a
+   Google app password). Without those secrets it skips the email and still succeeds.
+4. A phone agent (a Claude Duet routine) reads that email at noon and posts the brief. It read
+   the data repo directly before, but scheduled runs there got a GitHub 403.
 
 ## Limits
 
