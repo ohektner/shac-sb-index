@@ -68,6 +68,9 @@ SETTLE_DAYS = 7
 # `current` mode: the live window reaches this many days past today, so upcoming games
 # are in `games` before tip and odds snapshots can be matched to them.
 LOOKAHEAD_DAYS = 9
+# `current` mode: a second run the same day fetches the live window again if its saved copy
+# is at least this old, so an early run doesn't lock out later lines.
+LIVE_REFRESH_HOURS = 3
 # `current` mode: most not-yet-settled player blocks fetched again each day (task 2.0).
 MAX_LIVE_PLAYER_BLOCKS = 3
 DEFAULT_SEASONS = "2019-2026"
@@ -419,7 +422,8 @@ class Ingestor:
           good, exactly like backfill (same windows, so the same manifest entries).
         - `games` and `lines` also get one live window, from the end of the last settled
           month to LOOKAHEAD_DAYS past today. Its end date changes every day, so it is a
-          new call each day; the table build keeps the most recently fetched copy of each
+          new call each day, and again later the same day once the saved copy is
+          LIVE_REFRESH_HOURS old; the table build keeps the most recently fetched copy of each
           game, so newer results and lines replace older ones.
         - Team box scores are fetched only once settled.
         - Player box scores (task 2.0, docs/EXTRACTION.md section 1): every 4-day block that
@@ -442,7 +446,8 @@ class Ingestor:
                 continue
             live_start = settled[-1][1] if settled else season_start
             if live_start < live_end:
-                self.fetch_window(endpoint, (live_start, live_end), split=True)
+                stale = self.clock() - timedelta(hours=LIVE_REFRESH_HOURS)
+                self.fetch_window(endpoint, (live_start, live_end), split=True, fresh_after=stale)
         live_blocks = []
         for window in block_windows(season):
             if window[1] <= settled_before:

@@ -10,6 +10,9 @@
 # 3. Pushes the raw files to the private repo and the status rows to this repo's main.
 # 4. Uploads new Torvik files to the Databricks landing volume (starts the nightly job).
 #
+# 5. Starts the CBBD ingest on GitHub, so the day's lines are pulled now and not whenever
+#    GitHub's own schedule gets to it (often 5 to 10 hours late).
+#
 # A log of each run is appended to %LOCALAPPDATA%\shac-sb-index\torvik-task.log.
 
 param(
@@ -100,6 +103,15 @@ try {
     }
     Write-Log "databricks sync exit $syncExit; $($syncOutput -join ' | ')"
     if ($syncExit -ne 0) { $exitCode = 1 }
+
+    # Start the CBBD ingest. Not fatal: GitHub's own schedule still runs it later.
+    $gh = Join-Path $env:ProgramFiles "GitHub CLI\gh.exe"
+    if (Test-Path $gh) {
+        $ghOutput = & $gh workflow run cbbd-ingest.yml --repo ohektner/shac-sb-index --ref main 2>&1
+        Write-Log "cbbd-ingest start exit $LASTEXITCODE; $($ghOutput -join ' | ')"
+    } else {
+        Write-Log "cbbd-ingest not started: gh.exe not found"
+    }
 
     # Status rows to the public repo.
     Invoke-Git $Runner @("add", "data/status/torvik_snapshot_log.csv") | Out-Null

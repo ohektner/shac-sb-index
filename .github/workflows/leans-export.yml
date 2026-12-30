@@ -2,10 +2,15 @@
 # Reads the daily leans from Databricks and saves a short brief (leans/latest.md, plus a
 # JSON copy and the full log) into the PRIVATE data repo, because the lines in it are CBBD's
 # and can't be republished. Owen's phone agent reads latest.md each morning.
-# Runs once a day, after the nightly Databricks job; run it by hand any time. Plan: docs/LEANS.md.
+# Runs after each data upload, once the nightly Databricks job has scored the games, plus once
+# a day on a timer as a backup. Run it by hand any time. In the private repo, a changed brief
+# starts the email to Owen. Plan: docs/LEANS.md.
 name: leans-export
 
 on:
+  workflow_run:
+    workflows: [databricks-sync]
+    types: [completed]
   schedule:
     - cron: "30 14 * * *" # 7:30 a.m. Arizona
   workflow_dispatch:
@@ -19,8 +24,9 @@ concurrency:
 
 jobs:
   export:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 65
     env:
       DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
       DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
@@ -36,6 +42,11 @@ jobs:
           path: data-repo
           persist-credentials: false
       - uses: databricks/setup-cli@12452ad4003a2dd61d5a7cee30bc068f750a2e00 # v1.27.0
+      - name: Wait for the nightly job to score the new data
+        if: github.event_name == 'workflow_run'
+        env:
+          SINCE: ${{ github.event.workflow_run.updated_at }}
+        run: python3 databricks/scripts/wait_nightly.py --since "$SINCE"
       - name: Build the brief
         run: python3 databricks/scripts/export_leans.py --out-dir data-repo/leans
       - name: Push it to the private data repo

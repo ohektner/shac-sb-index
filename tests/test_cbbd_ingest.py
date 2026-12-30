@@ -420,6 +420,11 @@ def test_current_early_season_fetches_live_games_lines_and_player_blocks(tmp_pat
     run(tmp_path, monkeypatch, api2, mode="current", now=fixed(now))
     assert api2.requests == []
 
+    # Later the same day: only games and lines are fetched again, for newer lines.
+    api_later = FakeApi()
+    run(tmp_path, monkeypatch, api_later, mode="current", now=fixed(now + timedelta(hours=5)))
+    assert calls_by_path(api_later) == {"/games": [live], "/lines": [live]}
+
     # Next day: the live window ends a day later, so games and lines are fetched again.
     # The Nov 1 block is now 7 days old: it settles, and yesterday's copy (fetched before
     # it settled) doesn't count, so it is fetched once more. The two live blocks are
