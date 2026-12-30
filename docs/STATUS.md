@@ -2,9 +2,11 @@
 
 Where the project stands right now. Update this at the end of every working session. For what was decided and why, see [DECISIONS.md](DECISIONS.md); for the plan, see [PLAN.md](PLAN.md).
 
-**Last updated:** 2026-12-28
+**Last updated:** 2026-12-29
 
 ## Current focus
+
+**2026-12-29.** Leans by email (`docs/LEANS.md`): Owen's PC task now starts `cbbd-ingest` after its Torvik pull, `leans-export` follows each upload, and the private repo emails new leans through a GitHub issue. Before this, GitHub ran the ingest 5 to 10 hours late and 5 of the first 20 leans had tipped before the brief was saved. `cbbd-ingest` can now refresh games and lines twice in one day (2 more calls). Next: check the first week of emails arrive before tip.
 
 **2026-12-28.** The compute pause came back twice more (12-21, then 12-25 to 12-28), each about 3-4 days after Owen's last workspace login, so the login link now looks real (still undocumented by Databricks). New `compute-alert` workflow (PR #102): when `season-export` or `leans-export` fails it checks compute; if paused it opens one `compute-paused` issue tagging Owen (GitHub emails him the login link), re-checks every 3 hours, and once compute is back runs `shac nightly`, reruns both exports and closes the issue. Recovery path tested live 2026-12-28 (#103); the paused path waits for the next real pause. Only manual step left: Owen logs in (every 2-3 days avoids the pause). Details: `docs/DATABRICKS.md`, "Compute pauses".
 
@@ -52,7 +54,8 @@ What it found:
 | Nightly job `shac nightly` | Databricks (file-arrival trigger) | When new raw files land | Databricks Jobs; failures email Owen |
 | `site/season.json` export | GitHub Actions (`season-export`) | 21:40 and 03:40 UTC | `site/season.json` on main |
 | Watchdog `shac watchdog` | Databricks (own schedule) | 03:00 UTC (8 PM Phoenix) | Emails Owen if no nightly success in 30 h or data is older than 48 h. Can't run while compute is paused |
-| Daily leans brief | GitHub Actions (`leans-export`) | 14:30 UTC (7:30 AM Phoenix) | `leans/latest.md` in the private data repo |
+| Daily leans brief | GitHub Actions (`leans-export`) | After each `databricks-sync`; 14:30 UTC as backup | `leans/latest.md` in the private data repo |
+| Leans email | GitHub Actions in the private repo (`leans-email`) | When the brief changes | Issues labeled `leans` in the private repo |
 | Compute-pause alert | GitHub Actions (`compute-alert`) | After a failed export; every 3 h while an alert is open | Open issues labeled `compute-paused` |
 
 ## Done

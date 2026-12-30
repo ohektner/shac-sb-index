@@ -30,14 +30,22 @@ result is unchanged: it does not beat the market.
 ## How it runs
 
 1. The `leans` task in the `shac nightly` job (`databricks/src/leans.py`) runs after `score`.
-2. The `leans-export` workflow (7:30 a.m. Arizona, or by hand) runs
+2. The `leans-export` workflow (after each data upload, once the nightly job has finished; a
+   daily timer is the backup) runs
    `databricks/scripts/export_leans.py` and saves `leans/latest.md`, `latest.json` and `log.csv`
    into the PRIVATE data repo (`shac-sb-index-data`). The lines are CBBD's, so nothing from this
    ever goes in the public repo or the public site.
 3. A phone agent (Claude Duet) reads `leans/latest.md` each morning.
+4. **Email.** In the private repo, the `leans-email` workflow runs when `leans/latest.json`
+   changes. If a lean that tips today hasn't been sent yet, it opens an issue that mentions
+   Owen, and GitHub emails it. No new leans, no email. It adds no picks and changes no rule.
+
+**Timing (2026-12-29).** Owen's PC task starts the CBBD ingest as soon as its Torvik pull is
+done (5:00 a.m. Arizona, or when the PC wakes), so leans are ready about half an hour later.
+GitHub's own schedule still runs the ingest later in the day, which picks up newer lines.
 
 ## Limits
 
-- Lines come from the one daily CBBD pull, so a lean uses that line, not a fresher one.
-- A day with no 4-point gap has no leans.
+- Lines come from the first CBBD pull that shows the gap, so check the current number.
+- A day with no big enough gap has no leans, and no email.
 - Expect about 50%, as in the backtests. This tracks it live; it is not an edge.
